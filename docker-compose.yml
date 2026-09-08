@@ -11,14 +11,14 @@ services:
       - DEFAULT_TTL=${DEFAULT_TTL}
     depends_on:
       - redis
-    restart: always
+    restart: unless-stopped
 
   redis:
     image: redis:alpine
     container_name: shorturl_redis
     volumes:
       - redis-data:/data
-    restart: always
+    restart: unless-stopped
 
 volumes:
   redis-data:
