@@ -1,62 +1,79 @@
-import { Injectable } from '@nestjs/common';
-import { InjectRedis } from '@nestjs-modules/ioredis';
-import { Redis } from 'ioredis';
+import { Inject, Injectable } from '@nestjs/common';
+import { and, desc, eq, gt, isNull, sql } from 'drizzle-orm';
 import { createHash } from 'crypto';
+import { Database, DRIZZLE } from '../../database/database.module';
+import { urls } from '../../database/schema';
 
+export interface ActiveUrl {
+    longUrl: string;
+    expiresAt: Date;
+}
+
+export interface ActiveCode {
+    code: string;
+    expiresAt: Date;
+}
+
+/**
+ * Postgres is the source of truth. Every read takes `now` explicitly so that
+ * expiry is decided by the application clock, never by the DB server clock.
+ *
+ * Expired rows are kept, not deleted: their history stays available for
+ * analytics, and since `code` is unique an expired code is never reused.
+ */
 @Injectable()
 export class UrlsRepository {
-    constructor(@InjectRedis() private readonly redis: Redis) { }
+    constructor(@Inject(DRIZZLE) private readonly db: Database) { }
 
-    private urlKey(longUrl: string) {
-        return `reverse:${createHash('sha256').update(longUrl).digest('hex')}`;
+    static hashUrl(longUrl: string): string {
+        return createHash('sha256').update(longUrl).digest('hex');
     }
 
-    async save(code: string, longUrl: string, ttl: number): Promise<'OK'> {
-        return this.redis.set(code, longUrl, 'EX', ttl);
+    /** Inserts the mapping; returns false if the code is already taken. */
+    async insertIfCodeFree(code: string, longUrl: string, createdAt: Date, expiresAt: Date): Promise<boolean> {
+        const inserted = await this.db
+            .insert(urls)
+            .values({ code, longUrl, urlHash: UrlsRepository.hashUrl(longUrl), createdAt, expiresAt })
+            .onConflictDoNothing({ target: urls.code })
+            .returning({ id: urls.id });
+        return inserted.length === 1;
     }
 
-    async get(code: string) {
-        return this.redis.get(code);
+    async findActiveByCode(code: string, now: Date): Promise<ActiveUrl | null> {
+        const [row] = await this.db
+            .select({ longUrl: urls.longUrl, expiresAt: urls.expiresAt })
+            .from(urls)
+            .where(and(eq(urls.code, code), gt(urls.expiresAt, now), isNull(urls.disabledAt)))
+            .limit(1);
+        return row ?? null;
     }
 
-    async exists(code: string) {
-        return (await this.redis.exists(code)) === 1;
+    /** The still-active code for `longUrl` that lives the longest. */
+    async findLongestLivedCode(longUrl: string, now: Date): Promise<ActiveCode | null> {
+        const [row] = await this.db
+            .select({ code: urls.code, expiresAt: urls.expiresAt })
+            .from(urls)
+            .where(and(
+                eq(urls.urlHash, UrlsRepository.hashUrl(longUrl)),
+                eq(urls.longUrl, longUrl),
+                gt(urls.expiresAt, now),
+                isNull(urls.disabledAt),
+            ))
+            .orderBy(desc(urls.expiresAt))
+            .limit(1);
+        return row ?? null;
     }
 
-    async saveIfUnique(code: string, longUrl: string, ttl: number) {
-        const setRes = await this.redis.set(
-            `short:${code}`, longUrl, 'EX', ttl, 'NX'
-        );
-        if (setRes !== 'OK') return false;
-        const urlKey = this.urlKey(longUrl);
-        const pipe = this.redis.multi();
-        pipe.sadd(urlKey, code);
-        pipe.expire(urlKey, ttl);
-        await pipe.exec();
-        return true;
-    }
-
-    async findBestCode(longUrl: string) {
-        const urlKey = this.urlKey(longUrl);
-        const codes = await this.redis.smembers(urlKey);
-        if (codes.length === 0) return null;
-
-        const pipe = this.redis.multi();
-        codes.forEach(c => pipe.ttl(`short:${c}`));
-
-        const replies = await pipe.exec();
-        if (!replies) return null;
-
-        let best: { code: string; ttl: number } | null = null;
-
-        for (let i = 0; i < codes.length; i++) {
-            const ttl = replies[i][1] as number;
-            if (ttl <= 0) {
-                await this.redis.srem(urlKey, codes[i]);
-                continue;
-            }
-            if (!best || ttl > best.ttl) best = { code: codes[i], ttl };
-        }
-        return best;
+    /**
+     * Disables (keeping the first disable time) or re-enables a link.
+     * Returns false if there is no link with this code.
+     */
+    async setDisabled(code: string, disabled: boolean, now: Date): Promise<boolean> {
+        const updated = await this.db
+            .update(urls)
+            .set({ disabledAt: disabled ? sql`coalesce(${urls.disabledAt}, ${now})` : null })
+            .where(eq(urls.code, code))
+            .returning({ id: urls.id });
+        return updated.length === 1;
     }
 }
