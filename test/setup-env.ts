@@ -5,3 +5,4 @@ process.env.RATE_LIMIT_SHORTEN ??= '10000';
 process.env.RATE_LIMIT_LOOKUP ??= '10000';
 process.env.RATE_LIMIT_MISSES ??= '10000';
 process.env.ANALYTICS_SECRET ??= 'test-analytics-secret';
+process.env.ADMIN_PASSWORD ??= 'test-admin-password';

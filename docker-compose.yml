@@ -7,7 +7,8 @@ services:
       - DATABASE_URL=${DATABASE_URL:-postgres://${POSTGRES_USER:-shorturl}:${POSTGRES_PASSWORD:?POSTGRES_PASSWORD must be set}@postgres:5432/${POSTGRES_DB:-shorturl}}
       - REDIS_URI=${REDIS_URI:-redis://redis:6379/0}
       - PORT=${PORT}
-      - BASIC_AUTH=${BASIC_AUTH}
+      - ADMIN_USERNAME=${ADMIN_USERNAME:-}
+      - ADMIN_PASSWORD=${ADMIN_PASSWORD:-}
       - SHORTENER_PROXY_BASE_URL=${SHORTENER_PROXY_BASE_URL}
       - DEFAULT_TTL=${DEFAULT_TTL}
       - CACHE_TTL=${CACHE_TTL:-}

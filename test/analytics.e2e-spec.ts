@@ -8,7 +8,7 @@ process.env.ANALYTICS_FLUSH_INTERVAL_MS = '600000'; // tests call flush() themse
 
 import { Test } from '@nestjs/testing';
 import { INestApplication, VersioningType } from '@nestjs/common';
-import { eq, sql } from 'drizzle-orm';
+import { eq } from 'drizzle-orm';
 import * as request from 'supertest';
 import * as tk from 'timekeeper';
 import type { Database } from '../src/database/database.module';
@@ -55,9 +55,6 @@ describe('Click analytics', () => {
             .innerJoin(schema.urls, eq(schema.clicks.urlId, schema.urls.id))
             .where(eq(schema.urls.code, code))
             .then((rows) => rows.map((r) => r.click));
-
-    const totalClicks = async () =>
-        (await db.select({ n: sql<number>`count(*)::int` }).from(schema.clicks))[0].n;
 
     beforeAll(async () => {
         schema = await import('../src/database/schema');
@@ -130,10 +127,11 @@ describe('Click analytics', () => {
     });
 
     it('does not record 404s', async () => {
-        const before = await totalClicks();
+        // Assert on this app's own buffer: other test files write to the same
+        // clicks table in parallel, so table-wide counts aren't stable.
+        expect(recorder.pending).toBe(0);
         await http().get('/doesNotExist').expect(404);
-        await recorder.flush();
-        expect(await totalClicks()).toBe(before);
+        expect(recorder.pending).toBe(0);
     });
 
     it('flushes on its own once ANALYTICS_BATCH_SIZE clicks are waiting', async () => {

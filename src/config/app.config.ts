@@ -56,7 +56,8 @@ export const ENV_VAR = {
     ANALYTICS_BATCH_SIZE: toNumber(process.env.ANALYTICS_BATCH_SIZE, 500),
     ANALYTICS_MAX_BUFFER: toNumber(process.env.ANALYTICS_MAX_BUFFER, 10_000),
 
-    BASIC_AUTH_USER: process.env.BASIC_AUTH_USER,
-    BASIC_AUTH_PASS: process.env.BASIC_AUTH_PASS,
-    BASIC_AUTH: process.env.BASIC_AUTH,
+    // ───────── Admin (HTTP Basic auth) ─────────
+    ADMIN_USERNAME: process.env.ADMIN_USERNAME || 'admin',
+    ADMIN_PASSWORD: process.env.ADMIN_PASSWORD,                                       // unset → admin disabled
+    ADMIN_AUTH_MAX_FAILURES: toNumber(process.env.ADMIN_AUTH_MAX_FAILURES, 10),       // per 15 min, then blocked
 }

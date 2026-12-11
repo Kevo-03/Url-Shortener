@@ -6,6 +6,7 @@ import { RateLimitStore } from './rate-limit/rate-limit.store';
 import { AppController } from './app.controller';
 import { AppService } from './app.service';
 import { UrlsModule } from './url-shortener/url-shortener.module';
+import { AdminModule } from './admin/admin.module';
 import { RedisModule } from '@nestjs-modules/ioredis';
 import { ConfigModule } from '@nestjs/config';
 import { ENV_VAR } from './config/app.config';
@@ -44,6 +45,8 @@ import { DatabaseModule } from './database/database.module';
       }),
     }),
 
+    // Before UrlsModule: its catch-all GET /:code would otherwise also match /admin.
+    AdminModule,
     UrlsModule,
   ],
   controllers: [AppController],

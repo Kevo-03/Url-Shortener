@@ -1,4 +1,4 @@
-import { Controller, Get, Post, Body, Param, Query, NotFoundException, BadRequestException, Req, Res, Version } from '@nestjs/common';
+import { Controller, Get, Post, Body, Param, Query, NotFoundException, BadRequestException, Logger, Req, Res, Version } from '@nestjs/common';
 import { Throttle, ThrottlerException } from '@nestjs/throttler';
 import { isWellFormedCode, UrlsService } from '../../url-shortener.service';
 import { Request, Response } from 'express';
@@ -9,12 +9,12 @@ import { CreateUrlDto } from '../../dto/create-url.dto';
 import { ENV_VAR } from '../../../config/app.config';
 import * as fs from 'fs';
 import * as path from 'path';
-// Removed BasicAuthGuard import since we are dismissing auth
 
 const BASE_URL = ENV_VAR.BASE_URL;
 
 @Controller()
 export class UrlsControllerV1 {
+    private readonly logger = new Logger(UrlsControllerV1.name);
 
     private readonly indexHtml: string;
     private readonly notFoundHtml: string;
@@ -58,13 +58,18 @@ export class UrlsControllerV1 {
         res.redirect(302, longUrl);
 
         // After the response is sent: only buffers in memory, never waits on the DB.
-        this.clickRecorder.record({
-            code,
-            clickedAt: new Date(),
-            ip: client,
-            userAgent: req.get('user-agent'),
-            referer: req.get('referer'),
-        });
+        // Must never throw: the response is already out, analytics can't affect it.
+        try {
+            this.clickRecorder.record({
+                code,
+                clickedAt: new Date(),
+                ip: client,
+                userAgent: req.get('user-agent'),
+                referer: req.get('referer'),
+            });
+        } catch (err) {
+            this.logger.error(`Recording click for ${code} failed: ${(err as Error)?.message ?? err}`);
+        }
     }
 
     @Version('1')
@@ -79,7 +84,6 @@ export class UrlsControllerV1 {
         return hit;
     }
 
-    // 2. Modified: Removed @UseGuards(BasicAuthGuard)
     @Version('1')
     @Post('shorten')
     @Throttle({ default: { limit: ENV_VAR.RATE_LIMIT_SHORTEN, ttl: ENV_VAR.RATE_LIMIT_WINDOW_MS } })

@@ -20,6 +20,7 @@ You can try it out at <https://s.kivanct.me>, since it is deployed on render.com
 - Redis as a read-through cache for redirects (the service keeps working if Redis is down)
 - Per-IP rate limiting, including protection against short-code guessing
 - Click analytics: every redirect is recorded (browser, OS, device, referrer, unique visitors, bots) without slowing redirects
+- Admin API (HTTP Basic auth) with traffic overview, link search and per-link stats
 - API versioning
 
 ## Tech Stack
@@ -81,6 +82,11 @@ RATE_LIMIT_SHORTEN= # Optional. POST /v1/shorten (default 10)
 RATE_LIMIT_LOOKUP= # Optional. GET /v1/lookup (default 30)
 RATE_LIMIT_MISSES= # Optional. Unknown short codes (default 20)
 RATE_LIMIT_DEFAULT= # Optional. Any other route, incl. redirects (default 300)
+
+# Admin area. See "Admin API" below.
+ADMIN_PASSWORD= # Unset → admin area disabled (404). Use a long random password.
+ADMIN_USERNAME= # Optional (default admin)
+ADMIN_AUTH_MAX_FAILURES= # Optional. Failed logins per client per 15 min before a 15 min block (default 10)
 
 # Analytics. See "Click Analytics" below.
 ANALYTICS_SECRET= # Required unless ANALYTICS_ENABLED=false. Any long random string, e.g. `openssl rand -hex 32`
@@ -285,6 +291,46 @@ Every successful redirect (302) is recorded in the `clicks` table. 404s and rate
 If an insert fails, the batch is kept and retried on the next flush. While the database is unavailable the buffer holds at most `ANALYTICS_MAX_BUFFER` clicks; beyond that, clicks are dropped and a warning is logged. A hard crash can lose up to one flush interval of clicks.
 
 Keep `ANALYTICS_SECRET` stable: changing it changes every visitor hash, so unique-visitor counts for the current day would double-count.
+
+## Admin API
+
+All routes under `/admin` need HTTP Basic auth with `ADMIN_USERNAME` / `ADMIN_PASSWORD`. Serve the app over HTTPS: Basic auth sends the password with every request.
+
+- Without `ADMIN_PASSWORD`, the admin area answers `404`.
+- Wrong or missing credentials get `401` with `WWW-Authenticate`, so browsers show a login prompt.
+- More than `ADMIN_AUTH_MAX_FAILURES` failed logins from one client within 15 minutes block it for 15 minutes (`429`), even with the right password.
+
+Common query parameters:
+
+| Param | Default | Meaning |
+|---|---|---|
+| `from`, `to` | last 30 days | date range, `YYYY-MM-DD`, UTC days, inclusive |
+| `bots` | `false` | include bot clicks in the stats (`botClicks` is always reported) |
+
+### GET `/admin/api/overview`
+
+Totals (`links`, `activeLinks`, `clicks`, `botClicks`), `clicksPerDay` (every day in the range, with `uniqueVisitors`), `topLinks`, and breakdowns by `referrers`, `browsers`, `os` and `devices` (top 10 each; `value: null` means unknown, or for referrers a direct visit).
+
+```bash
+curl -u admin:$ADMIN_PASSWORD "http://localhost:3000/admin/api/overview?from=2026-12-01&to=2026-12-31"
+```
+
+### GET `/admin/api/links`
+
+Paginated link list with click counts and last click time.
+
+| Param | Default | Meaning |
+|---|---|---|
+| `q` | | exact code, or text contained in the long URL |
+| `status` | `all` | `all`, `active`, `expired` |
+| `sort` | `created` | `created` (newest first) or `clicks` (most first) |
+| `page`, `pageSize` | `1`, `25` | `pageSize` at most 100 |
+
+### GET `/admin/api/links/:code`
+
+One link: details, `status`, totals (`allTimeClicks`, plus `clicks` / `botClicks` in the range), `clicksPerDay` and the same breakdowns as the overview. `404` if the code doesn't exist.
+
+Unique visitors are counted per day: visitor hashes rotate daily (see Click Analytics), so the same person on two days counts twice.
 
 ## Migrating from the Redis-only version
 

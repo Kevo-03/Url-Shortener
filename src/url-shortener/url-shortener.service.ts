@@ -9,6 +9,9 @@ const DEFAULT_TTL = ENV_VAR.DEFAULT_TTL;
 /** nanoid's alphabet; anything else can't be one of our codes, so skip cache and DB. */
 const CODE_PATTERN = /^[A-Za-z0-9_-]{1,32}$/;
 
+/** Paths owned by other routes; a generated code must never collide with them. */
+const RESERVED_CODES = new Set(['admin']);
+
 /** False for things like `favicon.ico` that can never be a short code. */
 export const isWellFormedCode = (code: string) => CODE_PATTERN.test(code);
 
@@ -25,6 +28,7 @@ export class UrlsService {
 
         for (let i = 0; i < MAX_ATTEMPTS; i++) {
             const code = nanoid(CODE_LEN);
+            if (RESERVED_CODES.has(code.toLowerCase())) continue;
             if (await this.repo.insertIfCodeFree(code, longUrl, createdAt, expiresAt)) {
                 // Write-through: also overwrites any cached "not found" for this code.
                 await this.cache.set(code, longUrl, ttl);
