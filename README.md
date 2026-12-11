@@ -33,14 +33,14 @@ You can try it out at <https://s.kivanct.me>, since it is deployed on render.com
 
 ```
 POST /v1/shorten ──► Postgres INSERT (unique code) ──► write-through to Redis
-GET  /:code      ──► Redis hit? ──yes──► 301
+GET  /:code      ──► Redis hit? ──yes──► 302
                           │ no
                           ▼
-                     Postgres (expires_at > now) ──► cache result in Redis ──► 301 / 404
+                     Postgres (expires_at > now) ──► cache result in Redis ──► 302 / 404
 GET  /v1/lookup  ──► Postgres (indexed by sha256(url))
 ```
 
-- **Postgres** stores every link in the `urls` table (`code`, `long_url`, `url_hash`, `created_at`, `expires_at`). A link is live while `expires_at` is in the future. A background job deletes expired rows every `CLEANUP_INTERVAL_MS`.
+- **Postgres** stores every link in the `urls` table (`code`, `long_url`, `url_hash`, `created_at`, `expires_at`). A link is live while `expires_at` is in the future. Expired rows are kept, so their history stays available, and since codes are unique an expired code is never handed out again.
 - **Redis** only caches `code → long URL` under `url:<code>`. A cache entry never outlives its link (its TTL is `min(CACHE_TTL, time left)`), and unknown codes are cached as "not found" for `CACHE_MISS_TTL` seconds. When Redis reaches `maxmemory` it evicts with `allkeys-lfu`: a few links get most of the clicks, so the frequently used ones are kept, and new links that never get clicked are evicted first. On managed Redis, set this policy in the provider's settings. Redis can be flushed or lost at any time without losing data. If it's unreachable, requests go straight to Postgres.
 - Migrations run automatically on startup, under a Postgres advisory lock so several instances can boot at once.
 
@@ -75,7 +75,6 @@ CACHE_MISS_TTL= # Optional. Seconds an unknown code is cached as 404 (default 60
 SHORTENER_PROXY_BASE_URL= # The base URL used for generating short links (usually your frontend or proxy URL)
 
 DEFAULT_TTL= # Default Time-To-Live (TTL) for shortened URLs in seconds (e.g., 30 days = 2592000)
-CLEANUP_INTERVAL_MS= # Optional. How often expired rows are deleted (default 3600000, 0 disables)
 ```
 `.env.<NODE_ENV>` (e.g. `.env.development`, `.env.test`) is loaded first, then `.env`.
 
@@ -181,22 +180,25 @@ curl -X POST http://localhost:3000/v1/shorten \
 curl -i http://localhost:3000/nXFjJ
 ```
 
-Responds with `301` redirect or `404 Not Found`.
+Responds with a `302` redirect or `404 Not Found`.
 
-**Example 301 Response**
+Redirects are `302 Found` with `Cache-Control: no-store`, not `301`. Browsers cache a 301 indefinitely and stop contacting the server, so later clicks would go uncounted, and an expired or removed link would keep redirecting for anyone who had already opened it.
+
+**Example 302 Response**
 
 ```bash
-HTTP/1.1 301 Moved Permanently
+HTTP/1.1 302 Found
 X-Powered-By: Express
+Cache-Control: no-store
 Location: https://example.com/very/long/url
 Vary: Accept
 Content-Type: text/plain; charset=utf-8
-Content-Length: 67
-Date: Thu, 24 Jul 2025 13:18:21 GMT
+Content-Length: 55
+Date: Fri, 11 Dec 2026 18:58:13 GMT
 Connection: keep-alive
 Keep-Alive: timeout=5
 
-Moved Permanently. Redirecting to https://example.com/very/long/url
+Found. Redirecting to https://example.com/very/long/url
 ```
 
 ---
@@ -219,11 +221,11 @@ curl -G http://localhost:3000/v1/lookup \
 }
 ```
 
-## Expiry and Cleanup
+## Expiry
 
 - Shortened URLs expire based on TTL (default or custom).  
 - Expired links are never served: reads filter on `expires_at`, and cache entries expire no later than the link itself.  
-- A background job deletes expired rows from Postgres every `CLEANUP_INTERVAL_MS`.  
+- Expired links stay in Postgres, so their history remains available. Their codes are never reused.  
 - If a URL is expired, service responds with `404`.
 
 ## Migrating from the Redis-only version

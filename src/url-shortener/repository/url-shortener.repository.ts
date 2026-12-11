@@ -1,5 +1,5 @@
 import { Inject, Injectable } from '@nestjs/common';
-import { and, desc, eq, gt, inArray, lte } from 'drizzle-orm';
+import { and, desc, eq, gt } from 'drizzle-orm';
 import { createHash } from 'crypto';
 import { Database, DRIZZLE } from '../../database/database.module';
 import { urls } from '../../database/schema';
@@ -17,6 +17,9 @@ export interface ActiveCode {
 /**
  * Postgres is the source of truth. Every read takes `now` explicitly so that
  * expiry is decided by the application clock, never by the DB server clock.
+ *
+ * Expired rows are kept, not deleted: their history stays available for
+ * analytics, and since `code` is unique an expired code is never reused.
  */
 @Injectable()
 export class UrlsRepository {
@@ -58,17 +61,5 @@ export class UrlsRepository {
             .orderBy(desc(urls.expiresAt))
             .limit(1);
         return row ?? null;
-    }
-
-    /** Deletes up to `limit` expired rows; returns how many were removed. */
-    async deleteExpired(now: Date, limit: number): Promise<number> {
-        // Postgres has no DELETE ... LIMIT, so pick the batch in a subquery.
-        const batch = this.db
-            .select({ id: urls.id })
-            .from(urls)
-            .where(lte(urls.expiresAt, now))
-            .limit(limit);
-        const result = await this.db.delete(urls).where(inArray(urls.id, batch));
-        return result.rowCount ?? 0;
     }
 }

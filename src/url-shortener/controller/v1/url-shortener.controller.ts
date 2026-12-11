@@ -34,7 +34,10 @@ export class UrlsControllerV1 {
         if (!longUrl) {
             return res.status(404).send(this.notFoundHtml);
         }
-        return res.redirect(301, longUrl);
+        // 302 + no-store: browsers and proxies must not cache the redirect, so every
+        // click reaches the server. Expiry and takedowns then apply immediately.
+        res.set('Cache-Control', 'no-store');
+        return res.redirect(302, longUrl);
     }
 
     @Version('1')

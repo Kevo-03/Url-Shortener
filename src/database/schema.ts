@@ -11,10 +11,7 @@ export const urls = pgTable(
         createdAt: timestamp('created_at', { withTimezone: true }).notNull(),
         expiresAt: timestamp('expires_at', { withTimezone: true }).notNull(),
     },
-    (t) => [
-        index('idx_urls_url_hash_expires_at').on(t.urlHash, t.expiresAt),
-        index('idx_urls_expires_at').on(t.expiresAt),
-    ],
+    (t) => [index('idx_urls_url_hash_expires_at').on(t.urlHash, t.expiresAt)],
 );
 
 export type Url = typeof urls.$inferSelect;

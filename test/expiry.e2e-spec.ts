@@ -6,7 +6,7 @@ import { getRedisConnectionToken } from '@nestjs-modules/ioredis';
 import { eq } from 'drizzle-orm';
 import { Redis } from 'ioredis';
 import { AppModule } from '../src/app.module';
-import { UrlCleanupService } from '../src/url-shortener/url-cleanup.service';
+import { UrlsRepository } from '../src/url-shortener/repository/url-shortener.repository';
 import { Database, DRIZZLE } from '../src/database/database.module';
 import { urls } from '../src/database/schema';
 import * as request from 'supertest';
@@ -41,7 +41,7 @@ describe('Expiry', () => {
 
         const { body } = await shorten('https://example.com/expiry/1', 2);
 
-        await request(app.getHttpServer()).get(`/${body.shortCode}`).redirects(0).expect(301);
+        await request(app.getHttpServer()).get(`/${body.shortCode}`).redirects(0).expect(302);
 
         tk.travel(new Date(now.getTime() + (body.ttl + 1) * 1000));
 
@@ -73,17 +73,23 @@ describe('Expiry', () => {
             .expect(404);
     });
 
-    it('cleanup job deletes expired rows', async () => {
+    it('keeps expired links in Postgres and never reuses their code', async () => {
         const now = new Date();
         tk.freeze(now);
 
         const { body } = await shorten('https://example.com/expiry/4', 5);
-        tk.travel(new Date(now.getTime() + 6000));
+        const later = new Date(now.getTime() + 6000);
+        tk.travel(later);
 
-        const purged = await app.get(UrlCleanupService).purgeExpired();
-        expect(purged).toBeGreaterThanOrEqual(1);
+        await request(app.getHttpServer()).get(`/${body.shortCode}`).expect(404);
 
         const rows = await app.get<Database>(DRIZZLE).select().from(urls).where(eq(urls.code, body.shortCode));
-        expect(rows).toHaveLength(0);
+        expect(rows).toHaveLength(1);
+        expect(rows[0].longUrl).toBe('https://example.com/expiry/4');
+
+        const reused = await app.get(UrlsRepository).insertIfCodeFree(
+            body.shortCode, 'https://example.com/someone-else', later, new Date(later.getTime() + 60_000),
+        );
+        expect(reused).toBe(false);
     });
 });

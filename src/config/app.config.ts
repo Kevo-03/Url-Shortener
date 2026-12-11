@@ -29,7 +29,6 @@ export const ENV_VAR = {
     BASE_URL: process.env.SHORTENER_PROXY_BASE_URL,
     CODE_LEN: toNumber(process.env.CODE_LEN, 7),
     MAX_ATTEMPTS: toNumber(process.env.MAX_ATTEMPTS, 3),
-    CLEANUP_INTERVAL_MS: toNumber(process.env.CLEANUP_INTERVAL_MS, 60 * 60 * 1000), // 0 disables
     BASIC_AUTH_USER: process.env.BASIC_AUTH_USER,
     BASIC_AUTH_PASS: process.env.BASIC_AUTH_PASS,
     BASIC_AUTH: process.env.BASIC_AUTH,

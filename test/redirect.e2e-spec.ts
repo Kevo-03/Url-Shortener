@@ -46,9 +46,14 @@ describe('Redirection System', () => {
         const res = await request(app.getHttpServer())
             .get(`/${shortCode}`)
             .redirects(0)
-            .expect(301)
+            .expect(302)
 
         expect(res.headers.location).toBe(LONG_URL);
+    });
+
+    it('marks redirects as non-cacheable so every click reaches the server', async () => {
+        const res = await request(app.getHttpServer()).get(`/${shortCode}`).redirects(0).expect(302);
+        expect(res.headers['cache-control']).toBe('no-store');
     });
 
     it('should return 404 for non-existing short Url', async () => {
@@ -68,7 +73,7 @@ describe('Redirection System', () => {
     it('serves from Postgres on a cache miss and repopulates the cache', async () => {
         await redis.flushall();
 
-        const res = await request(app.getHttpServer()).get(`/${shortCode}`).redirects(0).expect(301);
+        const res = await request(app.getHttpServer()).get(`/${shortCode}`).redirects(0).expect(302);
         expect(res.headers.location).toBe(LONG_URL);
 
         expect(await redis.get(`url:${shortCode}`)).toBe(LONG_URL);
@@ -80,7 +85,7 @@ describe('Redirection System', () => {
         jest.spyOn(redis, 'get').mockRejectedValue(new Error('connection lost'));
         jest.spyOn(redis, 'set').mockRejectedValue(new Error('connection lost'));
 
-        const res = await request(app.getHttpServer()).get(`/${shortCode}`).redirects(0).expect(301);
+        const res = await request(app.getHttpServer()).get(`/${shortCode}`).redirects(0).expect(302);
         expect(res.headers.location).toBe(LONG_URL);
     });
 
