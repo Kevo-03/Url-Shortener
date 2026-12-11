@@ -1,0 +1,19 @@
+# Throwaway Postgres for e2e tests (data lives in tmpfs). Redis is mocked in the tests.
+#   pnpm test:db:up
+services:
+  postgres_test:
+    image: postgres:17-alpine
+    container_name: shorturl_postgres_test
+    environment:
+      - POSTGRES_USER=shorturl
+      - POSTGRES_PASSWORD=shorturl
+      - POSTGRES_DB=shorturl_test
+    ports:
+      - "${POSTGRES_TEST_PORT:-5433}:5432"
+    tmpfs:
+      - /var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD", "pg_isready", "-U", "shorturl", "-d", "shorturl_test"]
+      interval: 2s
+      timeout: 5s
+      retries: 15

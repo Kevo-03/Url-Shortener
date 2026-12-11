@@ -3,9 +3,10 @@
 [![NodeJS](https://img.shields.io/badge/node.js-6DA55F?style=for-the-badge&logo=node.js&logoColor=white)](https://nodejs.org/)
 [![NestJS](https://img.shields.io/badge/nestjs-%23E0234E.svg?style=for-the-badge&logo=nestjs&logoColor=white)](https://nestjs.com/)
 [![TypeScript](https://img.shields.io/badge/typescript-%23007ACC.svg?style=for-the-badge&logo=typescript&logoColor=white)](https://www.typescriptlang.org/)
+[![PostgreSQL](https://img.shields.io/badge/postgresql-%23316192.svg?style=for-the-badge&logo=postgresql&logoColor=white)](https://www.postgresql.org/)
 [![Redis](https://img.shields.io/badge/redis-%23DD0031.svg?style=for-the-badge&logo=redis&logoColor=white)](https://redis.io/)
 
-A URL shortening service built with **NestJS** and **Redis**. It allows users to shorten long URLs and redirect using short codes. It offers a **public web interface** for easy use and supports optional expiry.
+A URL shortening service built with **NestJS**, **PostgreSQL** and **Redis**. It allows users to shorten long URLs and redirect using short codes. It offers a **public web interface** for easy use and supports optional expiry.
 
 You can try it out at <https://s.kivanct.me>, since it is deployed on render.com with free tier it can take 50 seconds to start up at your first request.
 ## Features
@@ -15,22 +16,40 @@ You can try it out at <https://s.kivanct.me>, since it is deployed on render.com
 - Retrieve the original URL via redirection  
 - Retrieve the short code generated for a specific URL, retrieve the one with the longest ttl if there are more than one.
 - Expiry support for mappings  
-- Redis-backed storage for fast access  
+- PostgreSQL as the durable source of truth
+- Redis as a read-through cache for redirects (the service keeps working if Redis is down)
 - API versioning
 
 ## Tech Stack
 
 - **Node.js** + **NestJS**  
-- **Redis**  
+- **PostgreSQL** (via TypeORM, with migrations)  
+- **Redis** (cache only)  
 - **TypeScript**  
 - **Jest** for testing  
 
+
+## Architecture
+
+```
+POST /v1/shorten ──► Postgres INSERT (unique code) ──► write-through to Redis
+GET  /:code      ──► Redis hit? ──yes──► 301
+                          │ no
+                          ▼
+                     Postgres (expires_at > now) ──► cache result in Redis ──► 301 / 404
+GET  /v1/lookup  ──► Postgres (indexed by sha256(url))
+```
+
+- **Postgres** stores every link in the `urls` table (`code`, `long_url`, `url_hash`, `created_at`, `expires_at`). A link is live while `expires_at` is in the future. A background job deletes expired rows every `CLEANUP_INTERVAL_MS`.
+- **Redis** only caches `code → long URL` under `url:<code>`. A cache entry never outlives its link (its TTL is `min(CACHE_TTL, time left)`), and unknown codes are cached as "not found" for `CACHE_MISS_TTL` seconds. When Redis reaches `maxmemory` it evicts with `allkeys-lfu`: a few links get most of the clicks, so the frequently used ones are kept, and new links that never get clicked are evicted first. On managed Redis, set this policy in the provider's settings. Redis can be flushed or lost at any time without losing data. If it's unreachable, requests go straight to Postgres.
+- Migrations run automatically on startup (`synchronize` is off).
 
 ## Setup Instructions
 
 ### Prerequisites
 
-- Node.js (v18+ recommended)  
+- Node.js (v20+ recommended)  
+- PostgreSQL (v14+)  
 - Redis  
 - pnpm or npm  
 
@@ -45,33 +64,56 @@ pnpm install
 ```bash
 PORT= # Port the NestJS server will run on
 
-# Redis connection settings
-REDIS_HOST= # Hostname or IP of your Redis instance (e.g., localhost)
-REDIS_PORT= # Port on which Redis is running (e.g., 6379)
-REDIS_DB= # Redis database index (e.g., 0)
+# Postgres (primary store). Add ?sslmode=require if your provider needs TLS.
+DATABASE_URL= # e.g. postgres://shorturl:shorturl@localhost:5432/shorturl
+
+# Redis (cache only)
+REDIS_URI= # e.g. redis://localhost:6379/0
+CACHE_TTL= # Optional. Max seconds a link stays cached (default 86400)
+CACHE_MISS_TTL= # Optional. Seconds an unknown code is cached as 404 (default 60, 0 disables)
 
 SHORTENER_PROXY_BASE_URL= # The base URL used for generating short links (usually your frontend or proxy URL)
 
 DEFAULT_TTL= # Default Time-To-Live (TTL) for shortened URLs in seconds (e.g., 30 days = 2592000)
+CLEANUP_INTERVAL_MS= # Optional. How often expired rows are deleted (default 3600000, 0 disables)
 ```
-For testing create .env.test file with variables for a separate test redis server. For example if the redis port for your development is 6379 and index is 0, then set test redis port to 6380 and index to 1 or another different value than development.
-### Start Redis
+`.env.<NODE_ENV>` (e.g. `.env.development`, `.env.test`) is loaded first, then `.env`.
+
+### Start Postgres and Redis
 
 #### Using Docker Compose (Recommended)
 
 ```bash
-docker-compose up -d
+# Postgres on localhost:5432 (user/password/db: shorturl) and Redis on localhost:6379
+docker compose -f docker-compose.dev.yml up -d postgres redis
+```
+
+Set `POSTGRES_PORT` to publish Postgres on another host port if 5432 is taken.
+
+For production, `docker-compose.yml` runs the API with Postgres (persistent volume) and Redis (LFU cache, no persistence). `POSTGRES_PASSWORD` is required:
+
+```bash
+POSTGRES_PASSWORD=change-me docker compose up -d
 ```
 
 #### Manual Setup
 
 ```bash
-# for dev
-redis-server
-# for testing
-redis-server --port 6380 --daemonize yes --save "" --appendonly no
-# use your testing port if it is different than 6380
+createdb shorturl
+redis-server --maxmemory 256mb --maxmemory-policy allkeys-lfu --save "" --appendonly no
 ```
+
+### Migrations
+
+Migrations run on startup. To manage them by hand:
+
+```bash
+pnpm migration:run
+pnpm migration:revert
+pnpm migration:generate src/database/migrations/<Name>   # after changing an entity
+```
+
+New migrations must be added to the `migrations` array in `src/config/database.config.ts`.
 
 ### Start the server
 
@@ -84,9 +126,15 @@ pnpm run start
 
 ## Running Tests
 
+The e2e tests use a real Postgres (Redis is mocked). Start the throwaway test database, which listens on port 5433 and keeps its data in tmpfs, and point `.env.test` at it:
+
 ```bash
+pnpm test:db:up
+echo 'DATABASE_URL=postgres://shorturl:shorturl@localhost:5433/shorturl_test' >> .env.test
 pnpm run test:e2e
 ```
+
+The test setup drops and recreates the `public` schema of that database before each run.
 
 ## API Usage
 
@@ -157,7 +205,7 @@ Moved Permanently. Redirecting to https://example.com/very/long/url
 
 ### GET `/v1/lookup`
 
-**Description:** Returns the generated short code for the given url, if more than one short code exists in redis returns the one with the longest ttl.
+**Description:** Returns the generated short code for the given url. If more than one active short code exists, returns the one with the longest remaining ttl.
 
 **cURL Request:**
 ```bash
@@ -176,7 +224,18 @@ curl -G http://localhost:3000/v1/lookup \
 ## Expiry and Cleanup
 
 - Shortened URLs expire based on TTL (default or custom).  
-- Redis handles automatic deletion.  
+- Expired links are never served: reads filter on `expires_at`, and cache entries expire no later than the link itself.  
+- A background job deletes expired rows from Postgres every `CLEANUP_INTERVAL_MS`.  
 - If a URL is expired, service responds with `404`.
+
+## Migrating from the Redis-only version
+
+Earlier versions stored links only in Redis (`short:<code>` keys). To copy them into Postgres with their remaining TTLs:
+
+```bash
+OLD_REDIS_URI=redis://old-host:6379/0 DATABASE_URL=postgres://... pnpm migrate:redis-to-postgres
+```
+
+The script is idempotent: codes already in Postgres are skipped. After that, the old Redis can be reused as the cache (the new keys use the `url:` prefix, so they don't clash) or replaced.
 
 

@@ -5,9 +5,9 @@ import { AppService } from './app.service';
 import { UrlsModule } from './url-shortener/url-shortener.module';
 import { RedisModule } from '@nestjs-modules/ioredis';
 import { ConfigModule } from '@nestjs/config';
-import { REDIS_CONNECTION_URL } from './config/redis.config';
-
-
+import { TypeOrmModule } from '@nestjs/typeorm';
+import { ENV_VAR } from './config/app.config';
+import { databaseOptions } from './config/database.config';
 
 @Module({
   imports: [
@@ -16,10 +16,19 @@ import { REDIS_CONNECTION_URL } from './config/redis.config';
       envFilePath: [`.env.${process.env.NODE_ENV || 'development'}`, '.env'],
     }),
 
-    RedisModule.forRoot({
+    // Postgres: source of truth.
+    TypeOrmModule.forRoot(databaseOptions),
 
+    // Redis: cache only. Fail fast instead of queueing commands while Redis is
+    // down, so requests fall back to Postgres rather than hanging.
+    RedisModule.forRoot({
       type: 'single',
-      url: REDIS_CONNECTION_URL,
+      url: ENV_VAR.REDIS_URI,
+      options: {
+        enableOfflineQueue: false,
+        maxRetriesPerRequest: 1,
+        commandTimeout: 500,
+      },
     }),
 
     UrlsModule,

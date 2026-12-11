@@ -1,17 +1,22 @@
-// 1. ADD THIS LINE (It was missing)
 jest.mock('ioredis', () => require('ioredis-mock'));
 
 import { Test, TestingModule } from '@nestjs/testing';
 import { INestApplication, VersioningType } from '@nestjs/common';
+import { getRedisConnectionToken } from '@nestjs-modules/ioredis';
+import { Redis } from 'ioredis';
+import { DataSource } from 'typeorm';
 import * as request from 'supertest';
 import { App } from 'supertest/types';
 import { AppModule } from './../src/app.module';
 
+const LONG_URL = 'https://example.com/very/long/path';
+
 describe('Redirection System', () => {
     let app: INestApplication<App>;
+    let redis: Redis;
     let shortCode: string;
 
-    beforeEach(async () => {
+    beforeAll(async () => {
         const moduleFixture: TestingModule = await Test.createTestingModule({
             imports: [AppModule],
         }).compile();
@@ -19,29 +24,63 @@ describe('Redirection System', () => {
         app = moduleFixture.createNestApplication();
         app.enableVersioning({ type: VersioningType.URI });
         await app.init();
+        redis = app.get<Redis>(getRedisConnectionToken());
+    });
 
-        // REMOVED .set('Authorization')
+    beforeEach(async () => {
         const res = await request(app.getHttpServer())
             .post('/v1/shorten')
-            .send({ url: 'https://example.com/very/long/path' })
+            .send({ url: LONG_URL })
             .expect(201)
         shortCode = res.body.shortCode;
     });
 
-    it('should redirects to the original Url mapped to the short Url', async () => {
-        const code = shortCode;
+    afterEach(() => jest.restoreAllMocks());
+    afterAll(async () => {
+        await app?.close();
+    });
 
+    it('should redirects to the original Url mapped to the short Url', async () => {
         const res = await request(app.getHttpServer())
-            .get(`/${code}`)
+            .get(`/${shortCode}`)
             .redirects(0)
             .expect(301)
 
-        expect(res.headers.location).toBe('https://example.com/very/long/path',);
+        expect(res.headers.location).toBe(LONG_URL);
     });
 
     it('should return 404 for non-existing short Url', async () => {
         return request(app.getHttpServer())
             .get('/abcdser')
             .expect(404)
+    });
+
+    it('persists the mapping in Postgres', async () => {
+        const rows = await app.get(DataSource).query('SELECT long_url FROM urls WHERE code = $1', [shortCode]);
+        expect(rows).toEqual([{ long_url: LONG_URL }]);
+    });
+
+    it('serves from Postgres on a cache miss and repopulates the cache', async () => {
+        await redis.flushall();
+
+        const res = await request(app.getHttpServer()).get(`/${shortCode}`).redirects(0).expect(301);
+        expect(res.headers.location).toBe(LONG_URL);
+
+        expect(await redis.get(`url:${shortCode}`)).toBe(LONG_URL);
+        const ttl = await redis.ttl(`url:${shortCode}`);
+        expect(ttl).toBeGreaterThan(0);
+    });
+
+    it('still redirects when Redis is unavailable', async () => {
+        jest.spyOn(redis, 'get').mockRejectedValue(new Error('connection lost'));
+        jest.spyOn(redis, 'set').mockRejectedValue(new Error('connection lost'));
+
+        const res = await request(app.getHttpServer()).get(`/${shortCode}`).redirects(0).expect(301);
+        expect(res.headers.location).toBe(LONG_URL);
+    });
+
+    it('caches unknown codes as misses', async () => {
+        await request(app.getHttpServer()).get('/zzzzzzz').expect(404);
+        expect(await redis.get('url:zzzzzzz')).toBe('');
     });
 });

@@ -12,7 +12,7 @@ describe('Shortening System', () => {
     let shortCodeA: string;
     let shortCodeB: string;
 
-    beforeEach(async () => {
+    beforeAll(async () => {
         const moduleFixture: TestingModule = await Test.createTestingModule({
             imports: [AppModule],
         }).compile();
@@ -20,6 +20,10 @@ describe('Shortening System', () => {
         app = moduleFixture.createNestApplication();
         app.enableVersioning({ type: VersioningType.URI });
         await app.init();
+    });
+
+    afterAll(async () => {
+        await app?.close();
     });
 
     // --- DELETED ALL AUTHENTICATION TESTS ---
