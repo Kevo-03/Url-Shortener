@@ -9,6 +9,7 @@ import { AnalyticsModule } from '../analytics/analytics.module';
 @Module({
     imports: [RateLimitModule, AnalyticsModule],
     controllers: [UrlsControllerV1],
-    providers: [UrlsService, UrlsRepository, UrlCacheService]
+    providers: [UrlsService, UrlsRepository, UrlCacheService],
+    exports: [UrlsRepository, UrlCacheService]
 })
 export class UrlsModule { }

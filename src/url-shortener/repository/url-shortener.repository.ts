@@ -1,5 +1,5 @@
 import { Inject, Injectable } from '@nestjs/common';
-import { and, desc, eq, gt } from 'drizzle-orm';
+import { and, desc, eq, gt, isNull, sql } from 'drizzle-orm';
 import { createHash } from 'crypto';
 import { Database, DRIZZLE } from '../../database/database.module';
 import { urls } from '../../database/schema';
@@ -43,7 +43,7 @@ export class UrlsRepository {
         const [row] = await this.db
             .select({ longUrl: urls.longUrl, expiresAt: urls.expiresAt })
             .from(urls)
-            .where(and(eq(urls.code, code), gt(urls.expiresAt, now)))
+            .where(and(eq(urls.code, code), gt(urls.expiresAt, now), isNull(urls.disabledAt)))
             .limit(1);
         return row ?? null;
     }
@@ -57,9 +57,23 @@ export class UrlsRepository {
                 eq(urls.urlHash, UrlsRepository.hashUrl(longUrl)),
                 eq(urls.longUrl, longUrl),
                 gt(urls.expiresAt, now),
+                isNull(urls.disabledAt),
             ))
             .orderBy(desc(urls.expiresAt))
             .limit(1);
         return row ?? null;
+    }
+
+    /**
+     * Disables (keeping the first disable time) or re-enables a link.
+     * Returns false if there is no link with this code.
+     */
+    async setDisabled(code: string, disabled: boolean, now: Date): Promise<boolean> {
+        const updated = await this.db
+            .update(urls)
+            .set({ disabledAt: disabled ? sql`coalesce(${urls.disabledAt}, ${now})` : null })
+            .where(eq(urls.code, code))
+            .returning({ id: urls.id });
+        return updated.length === 1;
     }
 }

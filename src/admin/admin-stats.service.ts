@@ -1,12 +1,12 @@
 import { Inject, Injectable } from '@nestjs/common';
-import { and, asc, desc, eq, gt, gte, ilike, lt, lte, or, SQL, sql } from 'drizzle-orm';
+import { and, asc, desc, eq, gt, gte, ilike, isNotNull, isNull, lt, lte, or, SQL, sql } from 'drizzle-orm';
 import { Database, DRIZZLE } from '../database/database.module';
 import { PgColumn } from 'drizzle-orm/pg-core';
 import { clicks, urls } from '../database/schema';
 import { ENV_VAR } from '../config/app.config';
 import { DayRange, daysOf } from './admin-query';
 
-export const LINK_STATUSES = ['all', 'active', 'expired'] as const;
+export const LINK_STATUSES = ['all', 'active', 'expired', 'disabled'] as const;
 export type LinkStatusFilter = (typeof LINK_STATUSES)[number];
 export const LINK_SORTS = ['created', 'clicks'] as const;
 export type LinkSort = (typeof LINK_SORTS)[number];
@@ -22,6 +22,14 @@ export interface DayPoint {
     clicks: number;
     /** Distinct visitor hashes that day. Hashes rotate daily, so this is only meaningful per day. */
     uniqueVisitors: number;
+}
+
+export type LinkStatus = 'active' | 'expired' | 'disabled';
+
+/** Disabled wins over expired: a taken-down link reads as disabled either way. */
+export function statusOf(link: { expiresAt: Date; disabledAt: Date | null }, now = new Date()): LinkStatus {
+    if (link.disabledAt) return 'disabled';
+    return link.expiresAt > now ? 'active' : 'expired';
 }
 
 const BREAKDOWN_LIMIT = 10;
@@ -46,7 +54,8 @@ export class AdminStatsService {
             this.db
                 .select({
                     links: countAll,
-                    activeLinks: sql<number>`count(*) filter (where ${urls.expiresAt} > ${now})::int`,
+                    activeLinks: sql<number>`count(*) filter (where ${urls.expiresAt} > ${now} and ${urls.disabledAt} is null)::int`,
+                    disabledLinks: sql<number>`count(*) filter (where ${urls.disabledAt} is not null)::int`,
                 })
                 .from(urls),
             this.db
@@ -104,8 +113,9 @@ export class AdminStatsService {
         const q = opts.q?.trim();
         const where = and(
             q ? or(eq(urls.code, q), ilike(urls.longUrl, `%${escapeLike(q)}%`)) : undefined,
-            opts.status === 'active' ? gt(urls.expiresAt, now) : undefined,
-            opts.status === 'expired' ? lte(urls.expiresAt, now) : undefined,
+            opts.status === 'active' ? and(gt(urls.expiresAt, now), isNull(urls.disabledAt)) : undefined,
+            opts.status === 'expired' ? and(lte(urls.expiresAt, now), isNull(urls.disabledAt)) : undefined,
+            opts.status === 'disabled' ? isNotNull(urls.disabledAt) : undefined,
         );
         const clickCount = sql<number>`coalesce(${stats.clicks}, 0)`;
 
@@ -116,6 +126,7 @@ export class AdminStatsService {
                     longUrl: urls.longUrl,
                     createdAt: urls.createdAt,
                     expiresAt: urls.expiresAt,
+                    disabledAt: urls.disabledAt,
                     clicks: clickCount,
                     lastClickAt: stats.lastClickAt,
                 })
@@ -136,7 +147,7 @@ export class AdminStatsService {
             links: rows.map((r) => ({
                 ...r,
                 shortUrl: this.shortUrl(r.code),
-                status: r.expiresAt > now ? 'active' : 'expired',
+                status: statusOf(r, now),
             })),
         };
     }
@@ -144,7 +155,10 @@ export class AdminStatsService {
     /** null if there is no link with this code. */
     async link(code: string, range: DayRange, includeBots: boolean) {
         const [link] = await this.db
-            .select({ id: urls.id, code: urls.code, longUrl: urls.longUrl, createdAt: urls.createdAt, expiresAt: urls.expiresAt })
+            .select({
+                id: urls.id, code: urls.code, longUrl: urls.longUrl,
+                createdAt: urls.createdAt, expiresAt: urls.expiresAt, disabledAt: urls.disabledAt,
+            })
             .from(urls)
             .where(eq(urls.code, code))
             .limit(1);
@@ -173,7 +187,7 @@ export class AdminStatsService {
         return {
             ...details,
             shortUrl: this.shortUrl(link.code),
-            status: link.expiresAt > new Date() ? 'active' : 'expired',
+            status: statusOf(link),
             range: { from: range.fromDay, to: range.toDay },
             includeBots,
             totals: { allTimeClicks: allTime[0].clicks, ...ranged[0] },

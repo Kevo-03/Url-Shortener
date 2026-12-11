@@ -1,5 +1,5 @@
 import {
-    CanActivate, ExecutionContext, Injectable, Logger, NotFoundException, OnModuleInit, UnauthorizedException,
+    CanActivate, ExecutionContext, ForbiddenException, Injectable, Logger, NotFoundException, OnModuleInit, UnauthorizedException,
 } from '@nestjs/common';
 import { ThrottlerException } from '@nestjs/throttler';
 import { createHash, timingSafeEqual } from 'crypto';
@@ -9,6 +9,17 @@ import { RateLimitStore } from '../rate-limit/rate-limit.store';
 import { clientId } from '../rate-limit/client-ip';
 
 const FAILURE_WINDOW_MS = 15 * 60 * 1000;
+
+/**
+ * Required on admin requests that change data. Browsers attach Basic auth
+ * credentials to cross-site requests too, so without this a malicious page
+ * could submit "disable link X" from the admin's browser (CSRF). HTML forms
+ * can't set custom headers, and a cross-origin fetch with one is blocked by
+ * CORS (the app allows no cross-origin requests).
+ */
+export const ADMIN_CSRF_HEADER = 'x-requested-with';
+export const ADMIN_CSRF_VALUE = 'shorturl-admin';
+const SAFE_METHODS = new Set(['GET', 'HEAD', 'OPTIONS']);
 const THROTTLER_NAME = 'admin-auth';
 
 /** Compares in constant time, so response timing doesn't leak how much of a guess was right. */
@@ -61,7 +72,12 @@ export class AdminAuthGuard implements CanActivate, OnModuleInit {
         // Evaluate both comparisons (no short-circuit) to keep timing uniform.
         const userOk = safeEqual(credentials?.username ?? '', ENV_VAR.ADMIN_USERNAME);
         const passOk = safeEqual(credentials?.password ?? '', password);
-        if (credentials && userOk && passOk) return true;
+        if (credentials && userOk && passOk) {
+            if (!SAFE_METHODS.has(req.method) && req.get(ADMIN_CSRF_HEADER) !== ADMIN_CSRF_VALUE) {
+                throw new ForbiddenException(`Missing ${ADMIN_CSRF_HEADER}: ${ADMIN_CSRF_VALUE} header`);
+            }
+            return true;
+        }
 
         if (limiting && credentials) {
             await this.store.increment(

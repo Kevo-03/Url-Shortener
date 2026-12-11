@@ -10,6 +10,8 @@ export const urls = pgTable(
         urlHash: char('url_hash', { length: 64 }).notNull(),
         createdAt: timestamp('created_at', { withTimezone: true }).notNull(),
         expiresAt: timestamp('expires_at', { withTimezone: true }).notNull(),
+        /** Set by an admin to take a link down (e.g. phishing). Disabled links never redirect. */
+        disabledAt: timestamp('disabled_at', { withTimezone: true }),
     },
     (t) => [index('idx_urls_url_hash_expires_at').on(t.urlHash, t.expiresAt)],
 );

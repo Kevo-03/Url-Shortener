@@ -73,6 +73,17 @@ export class UrlCacheService {
         }
     }
 
+    /** Removes a cached entry. Returns false if Redis couldn't be reached. */
+    async delete(code: string): Promise<boolean> {
+        try {
+            await this.redis.del(this.key(code));
+            return true;
+        } catch (err) {
+            this.warn('delete', err);
+            return false;
+        }
+    }
+
     private warn(op: string, err: unknown) {
         this.logger.warn(`Redis ${op} failed, falling back to Postgres: ${(err as Error)?.message ?? err}`);
     }

@@ -20,7 +20,7 @@ You can try it out at <https://s.kivanct.me>, since it is deployed on render.com
 - Redis as a read-through cache for redirects (the service keeps working if Redis is down)
 - Per-IP rate limiting, including protection against short-code guessing
 - Click analytics: every redirect is recorded (browser, OS, device, referrer, unique visitors, bots) without slowing redirects
-- Admin API (HTTP Basic auth) with traffic overview, link search and per-link stats
+- Admin page and API (HTTP Basic auth): traffic overview, link search, per-link stats, and disabling links (takedowns)
 - API versioning
 
 ## Tech Stack
@@ -292,6 +292,21 @@ If an insert fails, the batch is kept and retried on the next flush. While the d
 
 Keep `ANALYTICS_SECRET` stable: changing it changes every visitor hash, so unique-visitor counts for the current day would double-count.
 
+## Admin Page
+
+Open `/admin` in a browser (e.g. `http://localhost:3000/admin`) and log in with `ADMIN_USERNAME` / `ADMIN_PASSWORD` when the browser asks.
+
+- **Overview:** clicks and unique visitors per day, top links, referrers, browsers, operating systems, devices.
+- **Links:** search by code or URL, filter by status (active / expired / disabled), sort by newest or most clicked.
+- **Link detail:** the same stats for one link, plus a **Disable link** button.
+- Date range presets (7/30/90 days) or custom dates (UTC days), and an **Include bots** toggle.
+
+The page is plain HTML/CSS/JS served by the app (Chart.js is served from `node_modules`, no CDN) with a strict Content-Security-Policy. Everything shown from the database is inserted as text, so a malicious long URL can't run script in the admin's browser.
+
+### Disabling links
+
+A disabled link stops redirecting immediately (its cache entry is cleared), is hidden from `/v1/lookup`, and keeps its stats. It can be enabled again. If Redis is unreachable while disabling, the response says `cacheInvalidated: false`: a stale cache entry could then keep redirecting until it expires (at most `CACHE_TTL`).
+
 ## Admin API
 
 All routes under `/admin` need HTTP Basic auth with `ADMIN_USERNAME` / `ADMIN_PASSWORD`. Serve the app over HTTPS: Basic auth sends the password with every request.
@@ -299,6 +314,7 @@ All routes under `/admin` need HTTP Basic auth with `ADMIN_USERNAME` / `ADMIN_PA
 - Without `ADMIN_PASSWORD`, the admin area answers `404`.
 - Wrong or missing credentials get `401` with `WWW-Authenticate`, so browsers show a login prompt.
 - More than `ADMIN_AUTH_MAX_FAILURES` failed logins from one client within 15 minutes block it for 15 minutes (`429`), even with the right password.
+- Requests that change data (`POST`) also need the header `X-Requested-With: shorturl-admin` (`403` otherwise). Browsers send Basic auth credentials on cross-site requests too; the custom header stops other websites from triggering admin actions (CSRF).
 
 Common query parameters:
 
@@ -309,7 +325,7 @@ Common query parameters:
 
 ### GET `/admin/api/overview`
 
-Totals (`links`, `activeLinks`, `clicks`, `botClicks`), `clicksPerDay` (every day in the range, with `uniqueVisitors`), `topLinks`, and breakdowns by `referrers`, `browsers`, `os` and `devices` (top 10 each; `value: null` means unknown, or for referrers a direct visit).
+Totals (`links`, `activeLinks`, `disabledLinks`, `clicks`, `botClicks`), `clicksPerDay` (every day in the range, with `uniqueVisitors`), `topLinks`, and breakdowns by `referrers`, `browsers`, `os` and `devices` (top 10 each; `value: null` means unknown, or for referrers a direct visit).
 
 ```bash
 curl -u admin:$ADMIN_PASSWORD "http://localhost:3000/admin/api/overview?from=2026-12-01&to=2026-12-31"
@@ -322,13 +338,22 @@ Paginated link list with click counts and last click time.
 | Param | Default | Meaning |
 |---|---|---|
 | `q` | | exact code, or text contained in the long URL |
-| `status` | `all` | `all`, `active`, `expired` |
+| `status` | `all` | `all`, `active`, `expired`, `disabled` |
 | `sort` | `created` | `created` (newest first) or `clicks` (most first) |
 | `page`, `pageSize` | `1`, `25` | `pageSize` at most 100 |
 
 ### GET `/admin/api/links/:code`
 
 One link: details, `status`, totals (`allTimeClicks`, plus `clicks` / `botClicks` in the range), `clicksPerDay` and the same breakdowns as the overview. `404` if the code doesn't exist.
+
+### POST `/admin/api/links/:code/disable` and `/enable`
+
+Takes a link down or brings it back. Returns `{ code, disabled, cacheInvalidated }`.
+
+```bash
+curl -u admin:$ADMIN_PASSWORD -X POST -H 'X-Requested-With: shorturl-admin' \
+  http://localhost:3000/admin/api/links/nVkTz/disable
+```
 
 Unique visitors are counted per day: visitor hashes rotate daily (see Click Analytics), so the same person on two days counts twice.
 

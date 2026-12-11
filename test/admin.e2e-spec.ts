@@ -225,6 +225,91 @@ describe('Admin API', () => {
         });
     });
 
+    describe('admin page', () => {
+        it('is served at /admin behind auth (not swallowed by the /:code redirect route)', async () => {
+            await http().get('/admin').expect(401);
+
+            const res = await admin('/admin').expect(200);
+            expect(res.headers['content-type']).toMatch(/text\/html/);
+            expect(res.text).toContain('<title>ShortURL Admin</title>');
+            expect(res.headers['content-security-policy']).toContain("script-src 'self'");
+            expect(res.headers['content-security-policy']).toContain("frame-ancestors 'none'");
+            expect(res.headers['cache-control']).toBe('no-store');
+        });
+
+        it('serves its scripts and styles, including Chart.js, from this app', async () => {
+            const js = await admin('/admin/assets/admin.js').expect(200);
+            expect(js.headers['content-type']).toMatch(/text\/javascript/);
+            expect(js.text).toContain('textContent');
+
+            await admin('/admin/assets/admin.css').expect(200).expect('content-type', /text\/css/);
+
+            const chart = await admin('/admin/assets/chart.umd.min.js').expect(200);
+            expect(chart.text.length).toBeGreaterThan(100_000);
+
+            await http().get('/admin/assets/admin.js').expect(401);
+        });
+    });
+
+    describe('disabling links', () => {
+        const CSRF = { 'X-Requested-With': 'shorturl-admin' };
+        const post = (path: string, headers: Record<string, string> = CSRF) =>
+            http().post(path).set('Authorization', AUTH).set(headers);
+
+        it('stops a link redirecting immediately, even when it was cached, and enabling restores it', async () => {
+            const url = `https://example.com/admin/disable-${Date.now()}`;
+            const code = await newLink(url);
+            await http().get(`/${code}`).redirects(0).expect(302); // served (and cached)
+
+            const disabled = await post(`/admin/api/links/${code}/disable`).expect(200);
+            expect(disabled.body).toEqual({ code, disabled: true, cacheInvalidated: true });
+
+            await http().get(`/${code}`).redirects(0).expect(404);
+            await http().get('/v1/lookup').query({ url }).expect(404);
+
+            const detail = await admin(`/admin/api/links/${code}`).expect(200);
+            expect(detail.body.status).toBe('disabled');
+            expect(detail.body.disabledAt).toBeTruthy();
+
+            await post(`/admin/api/links/${code}/enable`).expect(200);
+            await http().get(`/${code}`).redirects(0).expect(302);
+            const after = await admin(`/admin/api/links/${code}`).expect(200);
+            expect(after.body).toMatchObject({ status: 'active', disabledAt: null });
+        });
+
+        it('lists disabled links under status=disabled only', async () => {
+            const tag = `admin-disabled-${Date.now()}`;
+            const off = await newLink(`https://example.com/${tag}/off`);
+            const on = await newLink(`https://example.com/${tag}/on`);
+            await post(`/admin/api/links/${off}/disable`).expect(200);
+
+            const dis = await admin(`/admin/api/links?q=${tag}&status=disabled`).expect(200);
+            expect(dis.body.links.map((l: any) => [l.code, l.status])).toEqual([[off, 'disabled']]);
+            const act = await admin(`/admin/api/links?q=${tag}&status=active`).expect(200);
+            expect(act.body.links.map((l: any) => l.code)).toEqual([on]);
+        });
+
+        it('keeps the first disable time when disabled twice', async () => {
+            const code = await newLink(`https://example.com/admin/twice-${Date.now()}`);
+            await post(`/admin/api/links/${code}/disable`).expect(200);
+            const first = (await admin(`/admin/api/links/${code}`)).body.disabledAt;
+            await post(`/admin/api/links/${code}/disable`).expect(200);
+            expect((await admin(`/admin/api/links/${code}`)).body.disabledAt).toBe(first);
+        });
+
+        it('rejects write requests without the CSRF header (403) and leaves the link alone', async () => {
+            const code = await newLink(`https://example.com/admin/csrf-${Date.now()}`);
+            await post(`/admin/api/links/${code}/disable`, {}).expect(403);
+            await http().get(`/${code}`).redirects(0).expect(302);
+        });
+
+        it('needs auth and answers 404 for unknown codes', async () => {
+            const code = await newLink(`https://example.com/admin/auth-${Date.now()}`);
+            await http().post(`/admin/api/links/${code}/disable`).set(CSRF).expect(401);
+            await post('/admin/api/links/nope000/disable').expect(404);
+        });
+    });
+
     // Last: it leaves this client blocked, then moves time past the block.
     it('blocks a client after too many failed logins, even with the right password', async () => {
         // Start past the failure window, so earlier tests' wrong passwords don't count.
