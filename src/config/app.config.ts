@@ -49,6 +49,13 @@ export const ENV_VAR = {
     // Wrong values let clients spoof their IP via X-Forwarded-For.
     TRUST_PROXY: toTrustProxy(process.env.TRUST_PROXY),
 
+    // ───────── Analytics (click recording) ─────────
+    ANALYTICS_ENABLED: process.env.ANALYTICS_ENABLED !== 'false',
+    ANALYTICS_SECRET: process.env.ANALYTICS_SECRET,                                  // keys the visitor hash
+    ANALYTICS_FLUSH_INTERVAL_MS: toNumber(process.env.ANALYTICS_FLUSH_INTERVAL_MS, 5000),
+    ANALYTICS_BATCH_SIZE: toNumber(process.env.ANALYTICS_BATCH_SIZE, 500),
+    ANALYTICS_MAX_BUFFER: toNumber(process.env.ANALYTICS_MAX_BUFFER, 10_000),
+
     BASIC_AUTH_USER: process.env.BASIC_AUTH_USER,
     BASIC_AUTH_PASS: process.env.BASIC_AUTH_PASS,
     BASIC_AUTH: process.env.BASIC_AUTH,

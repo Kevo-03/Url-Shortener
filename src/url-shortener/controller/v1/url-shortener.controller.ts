@@ -4,6 +4,7 @@ import { isWellFormedCode, UrlsService } from '../../url-shortener.service';
 import { Request, Response } from 'express';
 import { MissLimiter } from '../../../rate-limit/miss-limiter.service';
 import { clientId } from '../../../rate-limit/client-ip';
+import { ClickRecorder } from '../../../analytics/click-recorder.service';
 import { CreateUrlDto } from '../../dto/create-url.dto';
 import { ENV_VAR } from '../../../config/app.config';
 import * as fs from 'fs';
@@ -18,7 +19,11 @@ export class UrlsControllerV1 {
     private readonly indexHtml: string;
     private readonly notFoundHtml: string;
 
-    constructor(private urlsService: UrlsService, private missLimiter: MissLimiter) {
+    constructor(
+        private urlsService: UrlsService,
+        private missLimiter: MissLimiter,
+        private clickRecorder: ClickRecorder,
+    ) {
         const templateDir = path.join(process.cwd(), 'templates');
 
         this.indexHtml = fs.readFileSync(path.join(templateDir, 'index.html'), 'utf-8');
@@ -50,7 +55,16 @@ export class UrlsControllerV1 {
         // 302 + no-store: browsers and proxies must not cache the redirect, so every
         // click reaches the server. Expiry and takedowns then apply immediately.
         res.set('Cache-Control', 'no-store');
-        return res.redirect(302, longUrl);
+        res.redirect(302, longUrl);
+
+        // After the response is sent: only buffers in memory, never waits on the DB.
+        this.clickRecorder.record({
+            code,
+            clickedAt: new Date(),
+            ip: client,
+            userAgent: req.get('user-agent'),
+            referer: req.get('referer'),
+        });
     }
 
     @Version('1')

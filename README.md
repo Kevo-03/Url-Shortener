@@ -19,6 +19,7 @@ You can try it out at <https://s.kivanct.me>, since it is deployed on render.com
 - PostgreSQL as the durable source of truth
 - Redis as a read-through cache for redirects (the service keeps working if Redis is down)
 - Per-IP rate limiting, including protection against short-code guessing
+- Click analytics: every redirect is recorded (browser, OS, device, referrer, unique visitors, bots) without slowing redirects
 - API versioning
 
 ## Tech Stack
@@ -80,6 +81,13 @@ RATE_LIMIT_SHORTEN= # Optional. POST /v1/shorten (default 10)
 RATE_LIMIT_LOOKUP= # Optional. GET /v1/lookup (default 30)
 RATE_LIMIT_MISSES= # Optional. Unknown short codes (default 20)
 RATE_LIMIT_DEFAULT= # Optional. Any other route, incl. redirects (default 300)
+
+# Analytics. See "Click Analytics" below.
+ANALYTICS_SECRET= # Required unless ANALYTICS_ENABLED=false. Any long random string, e.g. `openssl rand -hex 32`
+ANALYTICS_ENABLED= # Optional. false disables click recording (default true)
+ANALYTICS_FLUSH_INTERVAL_MS= # Optional. How often buffered clicks are written (default 5000)
+ANALYTICS_BATCH_SIZE= # Optional. Write as soon as this many clicks are waiting (default 500)
+ANALYTICS_MAX_BUFFER= # Optional. Max clicks held in memory while the DB is unavailable (default 10000)
 
 SHORTENER_PROXY_BASE_URL= # The base URL used for generating short links (usually your frontend or proxy URL)
 
@@ -255,6 +263,28 @@ Limits are per client IP, per 1-minute window. "10/min" means up to 10 requests 
 - Responses include `X-RateLimit-Limit`, `X-RateLimit-Remaining` and `X-RateLimit-Reset` headers.
 
 For large floods (DDoS), put an edge service such as Cloudflare in front as well: app-level limits still let every request reach Node.
+
+## Click Analytics
+
+Every successful redirect (302) is recorded in the `clicks` table. 404s and rate-limited requests are not.
+
+| Column | Source |
+|---|---|
+| `clicked_at` | time of the click |
+| `referrer_host` | host of the `Referer` header only (e.g. `t.co`), never the full URL |
+| `browser`, `os`, `device` | parsed from the `User-Agent` |
+| `is_bot` | link-preview bots and scripts (Slackbot, WhatsApp, curl, empty User-Agent, ...) |
+| `visitor_hash` | HMAC of day + IP + User-Agent, keyed with `ANALYTICS_SECRET`: counts unique visitors per day without storing IPs. The same visitor gets a new hash each day. |
+| `country` | not filled yet |
+
+**Recording never slows redirects.** After the 302 is sent, the click goes into an in-memory buffer, which is written to Postgres in one batch insert:
+- every `ANALYTICS_FLUSH_INTERVAL_MS` (5s),
+- as soon as `ANALYTICS_BATCH_SIZE` (500) clicks are waiting,
+- and on shutdown (SIGTERM/SIGINT), so redeploys don't lose clicks.
+
+If an insert fails, the batch is kept and retried on the next flush. While the database is unavailable the buffer holds at most `ANALYTICS_MAX_BUFFER` clicks; beyond that, clicks are dropped and a warning is logged. A hard crash can lose up to one flush interval of clicks.
+
+Keep `ANALYTICS_SECRET` stable: changing it changes every visitor hash, so unique-visitor counts for the current day would double-count.
 
 ## Migrating from the Redis-only version
 

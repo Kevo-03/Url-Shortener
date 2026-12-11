@@ -8,6 +8,8 @@ async function bootstrap() {
   const app = await NestFactory.create<NestExpressApplication>(AppModule);
   // Needed for the real client IP (rate limits) behind a reverse proxy.
   app.set('trust proxy', ENV_VAR.TRUST_PROXY);
+  // Run shutdown hooks on SIGTERM/SIGINT: flushes buffered clicks, closes the DB pool.
+  app.enableShutdownHooks();
   app.enableVersioning({
     type: VersioningType.URI,
   });

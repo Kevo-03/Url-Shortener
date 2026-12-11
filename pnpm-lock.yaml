@@ -41,6 +41,9 @@ dependencies:
   ioredis:
     specifier: ^5.6.1
     version: 5.6.1
+  isbot:
+    specifier: ^5.2.5
+    version: 5.2.5
   nanoid:
     specifier: 3.3.6
     version: 3.3.6
@@ -59,6 +62,9 @@ dependencies:
   rxjs:
     specifier: ^7.8.1
     version: 7.8.2
+  ua-parser-js:
+    specifier: ^1.0.42
+    version: 1.0.42
 
 devDependencies:
   '@eslint/eslintrc':
@@ -97,6 +103,9 @@ devDependencies:
   '@types/supertest':
     specifier: ^6.0.3
     version: 6.0.3
+  '@types/ua-parser-js':
+    specifier: ^0.7.39
+    version: 0.7.39
   drizzle-kit:
     specifier: ^0.31.11
     version: 0.31.11
@@ -2772,6 +2781,10 @@ packages:
       '@types/superagent': 8.1.9
     dev: true
 
+  /@types/ua-parser-js@0.7.39:
+    resolution: {integrity: sha512-P/oDfpofrdtF5xw433SPALpdSchtJmY7nsJItf8h3KXqOslkbySh8zq4dSWXH2oTjRvJ5PczVEoCZPow6GicLg==}
+    dev: true
+
   /@types/validator@13.15.2:
     resolution: {integrity: sha512-y7pa/oEJJ4iGYBxOpfAKn5b9+xuihvzDVnC/OSvlVnGxVg0pOqmjiMafiJ1KVNQEaPZf9HsEp5icEwGg8uIe5Q==}
 
@@ -5165,6 +5178,11 @@ packages:
     engines: {node: '>=10'}
     dev: true
 
+  /isbot@5.2.5:
+    resolution: {integrity: sha512-gspMa/NLiRYqjwiqbvtnUdqNTkeERrELY3L8ZmVmpqiX0k28zyu9mrMYNNQACbhUhIVaD4kVlTmoCIb0/9FUFA==}
+    engines: {node: '>=18'}
+    dev: false
+
   /isexe@2.0.0:
     resolution: {integrity: sha512-RHxMLp9lnKHGHRng9QFhRCMbYAcVpn69smSGcq3f36xjgVVWThj4qqLbTLlq7Ssj8B+fIQ1EuCEGI2lKsyQeIw==}
 
@@ -7372,6 +7390,11 @@ packages:
     engines: {node: '>=14.17'}
     hasBin: true
     dev: true
+
+  /ua-parser-js@1.0.42:
+    resolution: {integrity: sha512-aJEnHmvqbgJ9BB5LNNApWxdALWqKVLqCJI5hYeDTO63gGhcHbS9dPcn77WoaFE6vkXTX/5P21yuM/G39p3r4Pg==}
+    hasBin: true
+    dev: false
 
   /uid@2.0.2:
     resolution: {integrity: sha512-u3xV3X7uzvi5b1MncmZo3i2Aw222Zk1keqLA1YkHldREkAhAqi65wuPfe7lHx8H/Wzy+8CE7S7uS3jekIM5s8g==}

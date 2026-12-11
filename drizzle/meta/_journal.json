@@ -15,6 +15,13 @@
       "when": 1797015464967,
       "tag": "0001_drop_expires_at_index",
       "breakpoints": true
+    },
+    {
+      "idx": 2,
+      "version": "7",
+      "when": 1797018547335,
+      "tag": "0002_create_clicks",
+      "breakpoints": true
     }
   ]
 }
