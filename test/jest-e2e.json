@@ -10,5 +10,8 @@
   "globalSetup": "<rootDir>/global-setup.ts",
   "transform": {
     "^.+\\.(t|j)s$": "ts-jest"
-  }
+  },
+  "setupFiles": [
+    "<rootDir>/setup-env.ts"
+  ]
 }

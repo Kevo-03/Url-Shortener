@@ -3,8 +3,10 @@ import { UrlsService } from './url-shortener.service';
 import { UrlsRepository } from './repository/url-shortener.repository';
 import { UrlsControllerV1 } from './controller/v1/url-shortener.controller';
 import { UrlCacheService } from './cache/url-cache.service';
+import { RateLimitModule } from '../rate-limit/rate-limit.module';
 
 @Module({
+    imports: [RateLimitModule],
     controllers: [UrlsControllerV1],
     providers: [UrlsService, UrlsRepository, UrlCacheService]
 })

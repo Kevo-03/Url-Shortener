@@ -1,5 +1,8 @@
 import { Module, ValidationPipe } from '@nestjs/common';
-import { APP_PIPE } from '@nestjs/core';
+import { APP_GUARD, APP_PIPE } from '@nestjs/core';
+import { ThrottlerGuard, ThrottlerModule } from '@nestjs/throttler';
+import { RateLimitModule } from './rate-limit/rate-limit.module';
+import { RateLimitStore } from './rate-limit/rate-limit.store';
 import { AppController } from './app.controller';
 import { AppService } from './app.service';
 import { UrlsModule } from './url-shortener/url-shortener.module';
@@ -30,10 +33,22 @@ import { DatabaseModule } from './database/database.module';
       },
     }),
 
+    // Per-IP rate limits for every route; tighter per-route limits use @Throttle.
+    ThrottlerModule.forRootAsync({
+      imports: [RateLimitModule],
+      inject: [RateLimitStore],
+      useFactory: (storage: RateLimitStore) => ({
+        throttlers: [{ name: 'default', ttl: ENV_VAR.RATE_LIMIT_WINDOW_MS, limit: ENV_VAR.RATE_LIMIT_DEFAULT }],
+        storage,
+        skipIf: () => !ENV_VAR.RATE_LIMIT_ENABLED,
+      }),
+    }),
+
     UrlsModule,
   ],
   controllers: [AppController],
   providers: [AppService,
+    { provide: APP_GUARD, useClass: ThrottlerGuard },
     {
       provide: APP_PIPE,
       useValue: new ValidationPipe({ whitelist: true })

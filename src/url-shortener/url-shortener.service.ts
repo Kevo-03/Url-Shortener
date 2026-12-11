@@ -9,6 +9,9 @@ const DEFAULT_TTL = ENV_VAR.DEFAULT_TTL;
 /** nanoid's alphabet; anything else can't be one of our codes, so skip cache and DB. */
 const CODE_PATTERN = /^[A-Za-z0-9_-]{1,32}$/;
 
+/** False for things like `favicon.ico` that can never be a short code. */
+export const isWellFormedCode = (code: string) => CODE_PATTERN.test(code);
+
 const secondsBetween = (from: Date, to: Date) => Math.floor((to.getTime() - from.getTime()) / 1000);
 
 @Injectable()
@@ -34,7 +37,7 @@ export class UrlsService {
     }
 
     async resolve(code: string): Promise<string | null> {
-        if (!CODE_PATTERN.test(code)) return null;
+        if (!isWellFormedCode(code)) return null;
 
         const cached = await this.cache.get(code);
         if (cached !== undefined) return cached;

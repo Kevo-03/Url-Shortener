@@ -12,6 +12,12 @@ services:
       - DEFAULT_TTL=${DEFAULT_TTL}
       - CACHE_TTL=${CACHE_TTL:-}
       - CACHE_MISS_TTL=${CACHE_MISS_TTL:-}
+      - TRUST_PROXY=${TRUST_PROXY:-}
+      - RATE_LIMIT_ENABLED=${RATE_LIMIT_ENABLED:-}
+      - RATE_LIMIT_SHORTEN=${RATE_LIMIT_SHORTEN:-}
+      - RATE_LIMIT_LOOKUP=${RATE_LIMIT_LOOKUP:-}
+      - RATE_LIMIT_MISSES=${RATE_LIMIT_MISSES:-}
+      - RATE_LIMIT_DEFAULT=${RATE_LIMIT_DEFAULT:-}
     depends_on:
       postgres:
         condition: service_healthy

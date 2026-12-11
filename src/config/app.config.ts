@@ -4,6 +4,14 @@ import * as dotenv from 'dotenv';
 // variables that are already set). Mirrors the ConfigModule setup in AppModule.
 dotenv.config({ path: [`.env.${process.env.NODE_ENV || 'development'}`, '.env'], quiet: true });
 
+/** Express `trust proxy`: false (default), true, a hop count, or an address/subnet list. */
+function toTrustProxy(val: string | undefined): boolean | number | string {
+    if (val === undefined || val.trim() === '' || val === 'false') return false;
+    if (val === 'true') return true;
+    const n = Number(val);
+    return Number.isInteger(n) ? n : val;
+}
+
 function toNumber(val: string | undefined, fallback: number): number {
     if (val === undefined || val.trim() === '') return fallback;
     const n = Number(val);
@@ -29,6 +37,18 @@ export const ENV_VAR = {
     BASE_URL: process.env.SHORTENER_PROXY_BASE_URL,
     CODE_LEN: toNumber(process.env.CODE_LEN, 7),
     MAX_ATTEMPTS: toNumber(process.env.MAX_ATTEMPTS, 3),
+
+    // ───────── Rate limiting (per client IP, per window) ─────────
+    RATE_LIMIT_ENABLED: process.env.RATE_LIMIT_ENABLED !== 'false',
+    RATE_LIMIT_WINDOW_MS: toNumber(process.env.RATE_LIMIT_WINDOW_MS, 60 * 1000),
+    RATE_LIMIT_DEFAULT: toNumber(process.env.RATE_LIMIT_DEFAULT, 300),  // any route, incl. redirects
+    RATE_LIMIT_SHORTEN: toNumber(process.env.RATE_LIMIT_SHORTEN, 10),   // POST /v1/shorten
+    RATE_LIMIT_LOOKUP: toNumber(process.env.RATE_LIMIT_LOOKUP, 30),     // GET /v1/lookup
+    RATE_LIMIT_MISSES: toNumber(process.env.RATE_LIMIT_MISSES, 20),     // unknown short codes
+    // Set when running behind a reverse proxy/load balancer, e.g. 1 for one hop.
+    // Wrong values let clients spoof their IP via X-Forwarded-For.
+    TRUST_PROXY: toTrustProxy(process.env.TRUST_PROXY),
+
     BASIC_AUTH_USER: process.env.BASIC_AUTH_USER,
     BASIC_AUTH_PASS: process.env.BASIC_AUTH_PASS,
     BASIC_AUTH: process.env.BASIC_AUTH,

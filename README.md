@@ -18,6 +18,7 @@ You can try it out at <https://s.kivanct.me>, since it is deployed on render.com
 - Expiry support for mappings  
 - PostgreSQL as the durable source of truth
 - Redis as a read-through cache for redirects (the service keeps working if Redis is down)
+- Per-IP rate limiting, including protection against short-code guessing
 - API versioning
 
 ## Tech Stack
@@ -71,6 +72,14 @@ DATABASE_URL= # e.g. postgres://shorturl:shorturl@localhost:5432/shorturl
 REDIS_URI= # e.g. redis://localhost:6379/0
 CACHE_TTL= # Optional. Max seconds a link stays cached (default 86400)
 CACHE_MISS_TTL= # Optional. Seconds an unknown code is cached as 404 (default 60, 0 disables)
+
+# Rate limiting (requests per client IP per minute). See "Rate Limiting" below.
+TRUST_PROXY= # Set when behind a reverse proxy / load balancer, e.g. 1 for one hop. Default: off
+RATE_LIMIT_ENABLED= # Optional. false disables rate limiting (default true)
+RATE_LIMIT_SHORTEN= # Optional. POST /v1/shorten (default 10)
+RATE_LIMIT_LOOKUP= # Optional. GET /v1/lookup (default 30)
+RATE_LIMIT_MISSES= # Optional. Unknown short codes (default 20)
+RATE_LIMIT_DEFAULT= # Optional. Any other route, incl. redirects (default 300)
 
 SHORTENER_PROXY_BASE_URL= # The base URL used for generating short links (usually your frontend or proxy URL)
 
@@ -227,6 +236,25 @@ curl -G http://localhost:3000/v1/lookup \
 - Expired links are never served: reads filter on `expires_at`, and cache entries expire no later than the link itself.  
 - Expired links stay in Postgres, so their history remains available. Their codes are never reused.  
 - If a URL is expired, service responds with `404`.
+
+## Rate Limiting
+
+Limits are per client IP, per 1-minute window. "10/min" means up to 10 requests in a window; the next one gets `429 Too Many Requests` with a `Retry-After` header (seconds), and the client is blocked until the window ends.
+
+| Route | Default limit | Why |
+|---|---|---|
+| `POST /v1/shorten` | 10/min | creating links is the main spam/phishing vector |
+| `GET /v1/lookup` | 30/min | reveals whether a URL has been shortened |
+| `GET /:code` returning 404 | 20/min | stops short-code guessing |
+| everything else, incl. successful redirects | 300/min | generous, since many users can share one IP |
+
+- **Code guessing:** after too many unknown codes, *all* short-link requests from that client get 429 until the block ends, valid codes included. Otherwise a guesser could still tell a redirect from a rejection. Paths that can't be codes (e.g. `/favicon.ico`) don't count.
+- **IPv6:** addresses are grouped per /64, so rotating through one block of addresses doesn't help.
+- **Shared and safe to lose:** counters live in Redis, so limits hold across instances. If Redis is down, each instance keeps counting in memory instead of failing requests.
+- **Behind a proxy:** set `TRUST_PROXY` (usually `1`) when a reverse proxy or load balancer sits in front of the app (nginx, Render, DigitalOcean App Platform, Cloudflare, ...). Otherwise every request appears to come from the proxy and all users share one limit. Don't set it when clients connect directly: they could then fake their IP with an `X-Forwarded-For` header.
+- Responses include `X-RateLimit-Limit`, `X-RateLimit-Remaining` and `X-RateLimit-Reset` headers.
+
+For large floods (DDoS), put an edge service such as Cloudflare in front as well: app-level limits still let every request reach Node.
 
 ## Migrating from the Redis-only version
 
