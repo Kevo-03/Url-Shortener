@@ -1,7 +1,8 @@
-import { Injectable } from '@nestjs/common';
-import { InjectDataSource } from '@nestjs/typeorm';
-import { DataSource } from 'typeorm';
+import { Inject, Injectable } from '@nestjs/common';
+import { and, desc, eq, gt, inArray, lte } from 'drizzle-orm';
 import { createHash } from 'crypto';
+import { Database, DRIZZLE } from '../../database/database.module';
+import { urls } from '../../database/schema';
 
 export interface ActiveUrl {
     longUrl: string;
@@ -19,7 +20,7 @@ export interface ActiveCode {
  */
 @Injectable()
 export class UrlsRepository {
-    constructor(@InjectDataSource() private readonly db: DataSource) { }
+    constructor(@Inject(DRIZZLE) private readonly db: Database) { }
 
     static hashUrl(longUrl: string): string {
         return createHash('sha256').update(longUrl).digest('hex');
@@ -27,44 +28,47 @@ export class UrlsRepository {
 
     /** Inserts the mapping; returns false if the code is already taken. */
     async insertIfCodeFree(code: string, longUrl: string, createdAt: Date, expiresAt: Date): Promise<boolean> {
-        const rows: unknown[] = await this.db.query(
-            `INSERT INTO urls (code, long_url, url_hash, created_at, expires_at)
-             VALUES ($1, $2, $3, $4, $5)
-             ON CONFLICT (code) DO NOTHING
-             RETURNING id`,
-            [code, longUrl, UrlsRepository.hashUrl(longUrl), createdAt, expiresAt],
-        );
-        return rows.length === 1;
+        const inserted = await this.db
+            .insert(urls)
+            .values({ code, longUrl, urlHash: UrlsRepository.hashUrl(longUrl), createdAt, expiresAt })
+            .onConflictDoNothing({ target: urls.code })
+            .returning({ id: urls.id });
+        return inserted.length === 1;
     }
 
     async findActiveByCode(code: string, now: Date): Promise<ActiveUrl | null> {
-        const rows: { long_url: string; expires_at: Date }[] = await this.db.query(
-            `SELECT long_url, expires_at FROM urls WHERE code = $1 AND expires_at > $2`,
-            [code, now],
-        );
-        return rows.length ? { longUrl: rows[0].long_url, expiresAt: rows[0].expires_at } : null;
+        const [row] = await this.db
+            .select({ longUrl: urls.longUrl, expiresAt: urls.expiresAt })
+            .from(urls)
+            .where(and(eq(urls.code, code), gt(urls.expiresAt, now)))
+            .limit(1);
+        return row ?? null;
     }
 
     /** The still-active code for `longUrl` that lives the longest. */
     async findLongestLivedCode(longUrl: string, now: Date): Promise<ActiveCode | null> {
-        const rows: { code: string; expires_at: Date }[] = await this.db.query(
-            `SELECT code, expires_at FROM urls
-             WHERE url_hash = $1 AND long_url = $2 AND expires_at > $3
-             ORDER BY expires_at DESC
-             LIMIT 1`,
-            [UrlsRepository.hashUrl(longUrl), longUrl, now],
-        );
-        return rows.length ? { code: rows[0].code, expiresAt: rows[0].expires_at } : null;
+        const [row] = await this.db
+            .select({ code: urls.code, expiresAt: urls.expiresAt })
+            .from(urls)
+            .where(and(
+                eq(urls.urlHash, UrlsRepository.hashUrl(longUrl)),
+                eq(urls.longUrl, longUrl),
+                gt(urls.expiresAt, now),
+            ))
+            .orderBy(desc(urls.expiresAt))
+            .limit(1);
+        return row ?? null;
     }
 
     /** Deletes up to `limit` expired rows; returns how many were removed. */
     async deleteExpired(now: Date, limit: number): Promise<number> {
-        const [, affected]: [unknown, number] = await this.db.query(
-            `DELETE FROM urls WHERE id IN (
-                 SELECT id FROM urls WHERE expires_at <= $1 LIMIT $2
-             )`,
-            [now, limit],
-        );
-        return affected ?? 0;
+        // Postgres has no DELETE ... LIMIT, so pick the batch in a subquery.
+        const batch = this.db
+            .select({ id: urls.id })
+            .from(urls)
+            .where(lte(urls.expiresAt, now))
+            .limit(limit);
+        const result = await this.db.delete(urls).where(inArray(urls.id, batch));
+        return result.rowCount ?? 0;
     }
 }

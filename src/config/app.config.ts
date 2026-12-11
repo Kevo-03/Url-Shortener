@@ -17,6 +17,7 @@ export const ENV_VAR = {
     // ───────── Postgres (primary store) ─────────
     DATABASE_URL: process.env.DATABASE_URL,
     DATABASE_LOGGING: process.env.DATABASE_LOGGING === 'true',
+    DATABASE_MIGRATE_ON_START: process.env.DATABASE_MIGRATE_ON_START !== 'false', // apply pending migrations at boot
 
     // ───────── Redis (cache only) ─────────
     REDIS_URI: process.env.REDIS_URI,

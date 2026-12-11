@@ -1,17 +1,21 @@
-import { DataSource } from 'typeorm';
+import { Pool } from 'pg';
 
-// Runs once before all e2e suites: start from an empty schema and apply
-// migrations here, so parallel workers never race on running them.
+// Runs once before all e2e suites: start from an empty database and apply
+// migrations here, so each suite boots against a ready schema.
 export default async function globalSetup() {
     process.env.NODE_ENV = 'test';
-    const { databaseOptions } = await import('../src/config/database.config');
-    if (!databaseOptions.url) {
+    const { ENV_VAR } = await import('../src/config/app.config');
+    const { runMigrations } = await import('../src/database/migrate');
+    if (!ENV_VAR.DATABASE_URL) {
         throw new Error('DATABASE_URL is not set for tests. Add it to .env.test and run `pnpm test:db:up`.');
     }
-    const ds = new DataSource({ ...databaseOptions, migrationsRun: false });
-    await ds.initialize();
-    await ds.query('DROP SCHEMA public CASCADE');
-    await ds.query('CREATE SCHEMA public');
-    await ds.runMigrations();
-    await ds.destroy();
+    const pool = new Pool({ connectionString: ENV_VAR.DATABASE_URL });
+    try {
+        await pool.query('DROP SCHEMA IF EXISTS public CASCADE');
+        await pool.query('DROP SCHEMA IF EXISTS drizzle CASCADE'); // drizzle's migrations journal
+        await pool.query('CREATE SCHEMA public');
+        await runMigrations(pool);
+    } finally {
+        await pool.end();
+    }
 }

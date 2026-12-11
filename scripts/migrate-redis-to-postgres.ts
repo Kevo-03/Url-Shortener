@@ -8,9 +8,11 @@
  * sets are not needed; lookups by URL are served from Postgres now.
  */
 import Redis from 'ioredis';
-import { DataSource } from 'typeorm';
+import { Pool } from 'pg';
+import { drizzle } from 'drizzle-orm/node-postgres';
 import { ENV_VAR } from '../src/config/app.config';
-import { databaseOptions } from '../src/config/database.config';
+import { runMigrations } from '../src/database/migrate';
+import * as schema from '../src/database/schema';
 import { UrlsRepository } from '../src/url-shortener/repository/url-shortener.repository';
 
 const BATCH = 500;
@@ -19,11 +21,12 @@ async function main() {
     const redisUri = process.env.OLD_REDIS_URI ?? ENV_VAR.REDIS_URI;
     if (!redisUri) throw new Error('Set OLD_REDIS_URI to the Redis instance holding the old data');
 
+    if (!ENV_VAR.DATABASE_URL) throw new Error('Set DATABASE_URL to the target Postgres');
+
     const redis = new Redis(redisUri);
-    const db = new DataSource({ ...databaseOptions, migrationsRun: false });
-    await db.initialize();
-    await db.runMigrations();
-    const repo = new UrlsRepository(db);
+    const pool = new Pool({ connectionString: ENV_VAR.DATABASE_URL });
+    await runMigrations(pool);
+    const repo = new UrlsRepository(drizzle(pool, { schema }));
 
     let scanned = 0, imported = 0, skipped = 0;
     const now = new Date();
@@ -56,7 +59,7 @@ async function main() {
 
     console.log(`Done. Imported ${imported} of ${scanned} links (${skipped} skipped).`);
     await redis.quit();
-    await db.destroy();
+    await pool.end();
 }
 
 main().catch((err) => {

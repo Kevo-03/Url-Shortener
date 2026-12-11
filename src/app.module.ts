@@ -5,9 +5,8 @@ import { AppService } from './app.service';
 import { UrlsModule } from './url-shortener/url-shortener.module';
 import { RedisModule } from '@nestjs-modules/ioredis';
 import { ConfigModule } from '@nestjs/config';
-import { TypeOrmModule } from '@nestjs/typeorm';
 import { ENV_VAR } from './config/app.config';
-import { databaseOptions } from './config/database.config';
+import { DatabaseModule } from './database/database.module';
 
 @Module({
   imports: [
@@ -17,7 +16,7 @@ import { databaseOptions } from './config/database.config';
     }),
 
     // Postgres: source of truth.
-    TypeOrmModule.forRoot(databaseOptions),
+    DatabaseModule,
 
     // Redis: cache only. Fail fast instead of queueing commands while Redis is
     // down, so requests fall back to Postgres rather than hanging.

@@ -4,7 +4,9 @@ import { Test, TestingModule } from '@nestjs/testing';
 import { INestApplication, VersioningType } from '@nestjs/common';
 import { getRedisConnectionToken } from '@nestjs-modules/ioredis';
 import { Redis } from 'ioredis';
-import { DataSource } from 'typeorm';
+import { eq } from 'drizzle-orm';
+import { Database, DRIZZLE } from '../src/database/database.module';
+import { urls } from '../src/database/schema';
 import * as request from 'supertest';
 import { App } from 'supertest/types';
 import { AppModule } from './../src/app.module';
@@ -56,8 +58,11 @@ describe('Redirection System', () => {
     });
 
     it('persists the mapping in Postgres', async () => {
-        const rows = await app.get(DataSource).query('SELECT long_url FROM urls WHERE code = $1', [shortCode]);
-        expect(rows).toEqual([{ long_url: LONG_URL }]);
+        const rows = await app.get<Database>(DRIZZLE)
+            .select({ longUrl: urls.longUrl })
+            .from(urls)
+            .where(eq(urls.code, shortCode));
+        expect(rows).toEqual([{ longUrl: LONG_URL }]);
     });
 
     it('serves from Postgres on a cache miss and repopulates the cache', async () => {

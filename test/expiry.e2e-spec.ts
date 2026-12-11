@@ -3,10 +3,12 @@ jest.mock('ioredis', () => require('ioredis-mock'));
 import { Test, TestingModule } from '@nestjs/testing';
 import { INestApplication, VersioningType } from '@nestjs/common';
 import { getRedisConnectionToken } from '@nestjs-modules/ioredis';
-import { DataSource } from 'typeorm';
+import { eq } from 'drizzle-orm';
 import { Redis } from 'ioredis';
 import { AppModule } from '../src/app.module';
 import { UrlCleanupService } from '../src/url-shortener/url-cleanup.service';
+import { Database, DRIZZLE } from '../src/database/database.module';
+import { urls } from '../src/database/schema';
 import * as request from 'supertest';
 import * as tk from 'timekeeper';
 
@@ -81,7 +83,7 @@ describe('Expiry', () => {
         const purged = await app.get(UrlCleanupService).purgeExpired();
         expect(purged).toBeGreaterThanOrEqual(1);
 
-        const rows = await app.get(DataSource).query('SELECT 1 FROM urls WHERE code = $1', [body.shortCode]);
+        const rows = await app.get<Database>(DRIZZLE).select().from(urls).where(eq(urls.code, body.shortCode));
         expect(rows).toHaveLength(0);
     });
 });

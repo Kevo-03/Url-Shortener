@@ -23,7 +23,7 @@ You can try it out at <https://s.kivanct.me>, since it is deployed on render.com
 ## Tech Stack
 
 - **Node.js** + **NestJS**  
-- **PostgreSQL** (via TypeORM, with migrations)  
+- **PostgreSQL** (via [Drizzle ORM](https://orm.drizzle.team/), with drizzle-kit migrations)  
 - **Redis** (cache only)  
 - **TypeScript**  
 - **Jest** for testing  
@@ -42,7 +42,7 @@ GET  /v1/lookup  ──► Postgres (indexed by sha256(url))
 
 - **Postgres** stores every link in the `urls` table (`code`, `long_url`, `url_hash`, `created_at`, `expires_at`). A link is live while `expires_at` is in the future. A background job deletes expired rows every `CLEANUP_INTERVAL_MS`.
 - **Redis** only caches `code → long URL` under `url:<code>`. A cache entry never outlives its link (its TTL is `min(CACHE_TTL, time left)`), and unknown codes are cached as "not found" for `CACHE_MISS_TTL` seconds. When Redis reaches `maxmemory` it evicts with `allkeys-lfu`: a few links get most of the clicks, so the frequently used ones are kept, and new links that never get clicked are evicted first. On managed Redis, set this policy in the provider's settings. Redis can be flushed or lost at any time without losing data. If it's unreachable, requests go straight to Postgres.
-- Migrations run automatically on startup (`synchronize` is off).
+- Migrations run automatically on startup, under a Postgres advisory lock so several instances can boot at once.
 
 ## Setup Instructions
 
@@ -105,15 +105,13 @@ redis-server --maxmemory 256mb --maxmemory-policy allkeys-lfu --save "" --append
 
 ### Migrations
 
-Migrations run on startup. To manage them by hand:
+The schema lives in `src/database/schema.ts`, and the generated SQL migrations live in `drizzle/` (commit them). Pending migrations are applied on startup. Set `DATABASE_MIGRATE_ON_START=false` to run them yourself instead.
 
 ```bash
-pnpm migration:run
-pnpm migration:revert
-pnpm migration:generate src/database/migrations/<Name>   # after changing an entity
+pnpm db:generate --name <change_name>   # after editing src/database/schema.ts
+pnpm db:migrate                         # apply pending migrations manually
+pnpm db:studio                          # browse the data in Drizzle Studio
 ```
-
-New migrations must be added to the `migrations` array in `src/config/database.config.ts`.
 
 ### Start the server
 
