@@ -1,0 +1,37 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta name="robots" content="noindex, nofollow">
+    <title>ShortURL Admin</title>
+    <link rel="stylesheet" href="/admin/assets/admin.css">
+</head>
+<body>
+    <header class="topbar">
+        <a class="brand" href="#/">ShortURL <span>Admin</span></a>
+        <nav>
+            <a href="#/" data-nav="overview">Overview</a>
+            <a href="#/links" data-nav="links">Links</a>
+        </nav>
+    </header>
+
+    <section class="controls" aria-label="Filters">
+        <div class="presets" role="group" aria-label="Date range">
+            <button type="button" data-days="7">7d</button>
+            <button type="button" data-days="30">30d</button>
+            <button type="button" data-days="90">90d</button>
+        </div>
+        <label>From <input type="date" id="from"></label>
+        <label>To <input type="date" id="to"></label>
+        <label class="toggle"><input type="checkbox" id="bots"> Include bots</label>
+        <span class="hint">Days are UTC</span>
+    </section>
+
+    <div id="banner" class="banner" hidden></div>
+    <main id="view" aria-live="polite"></main>
+
+    <script src="/admin/assets/chart.umd.min.js"></script>
+    <script src="/admin/assets/admin.js"></script>
+</body>
+</html>

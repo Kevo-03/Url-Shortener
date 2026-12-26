@@ -14,4 +14,5 @@ RUN corepack enable
 COPY --from=builder /app/dist ./dist
 COPY --from=builder /app/node_modules ./node_modules
 COPY templates ./templates
+COPY drizzle ./drizzle
 CMD ["node", "dist/main"]

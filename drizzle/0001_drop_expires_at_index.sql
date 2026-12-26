@@ -1,0 +1,1 @@
+DROP INDEX "idx_urls_expires_at";

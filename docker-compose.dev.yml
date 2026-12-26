@@ -4,22 +4,53 @@ services:
     ports:
       - "3000:3000"
     environment:
+      - DATABASE_URL=${DATABASE_URL:-postgres://shorturl:shorturl@shorturl_postgres:5432/shorturl}
       - REDIS_URI=${REDIS_URI:-redis://shorturl_redis:6379/0}
       - PORT=${PORT:-3000}
-      - BASIC_AUTH=${BASIC_AUTH}
+      - ADMIN_USERNAME=${ADMIN_USERNAME:-}
+      - ADMIN_PASSWORD=${ADMIN_PASSWORD:-}
       - SHORTENER_PROXY_BASE_URL=${SHORTENER_PROXY_BASE_URL}
       - DEFAULT_TTL=${DEFAULT_TTL:-2592000}
+      - ANALYTICS_SECRET=${ANALYTICS_SECRET:-dev-only-analytics-secret}
+      - ANALYTICS_ENABLED=${ANALYTICS_ENABLED:-}
+      - TRUST_PROXY=${TRUST_PROXY:-}
+      - RATE_LIMIT_ENABLED=${RATE_LIMIT_ENABLED:-}
+      - RATE_LIMIT_SHORTEN=${RATE_LIMIT_SHORTEN:-}
+      - RATE_LIMIT_LOOKUP=${RATE_LIMIT_LOOKUP:-}
+      - RATE_LIMIT_MISSES=${RATE_LIMIT_MISSES:-}
+      - RATE_LIMIT_DEFAULT=${RATE_LIMIT_DEFAULT:-}
     depends_on:
-      - redis
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_started
 
+  postgres:
+    image: postgres:17-alpine
+    container_name: shorturl_postgres
+    environment:
+      - POSTGRES_USER=shorturl
+      - POSTGRES_PASSWORD=shorturl
+      - POSTGRES_DB=shorturl
+    ports:
+      - "${POSTGRES_PORT:-5432}:5432"
+    volumes:
+      - postgres-data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD", "pg_isready", "-U", "shorturl", "-d", "shorturl"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+    restart: unless-stopped
+
+  # Cache only: no persistence, evicts least-frequently-used keys when full.
   redis:
     image: redis:alpine
     container_name: shorturl_redis
+    command: ["redis-server", "--maxmemory", "256mb", "--maxmemory-policy", "allkeys-lfu", "--save", "", "--appendonly", "no"]
     ports:
       - "6379:6379"
-    volumes:
-      - redis-data:/data
-    restart: always
+    restart: unless-stopped
 
 volumes:
-  redis-data:
+  postgres-data:
